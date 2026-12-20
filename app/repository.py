@@ -1,133 +1,137 @@
-"""Storage layer on MongoDB. Same interface as the in-memory version of session 1."""
+"""Storage layer on MongoDB with asynchronous methods."""
 import uuid
 from datetime import datetime, timezone
-
 from fastapi import Request
 from pymongo import ReturnDocument, UpdateOne
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import DuplicateKeyError
+from app.schemas import Pathway, Reaction, Molecule, Gene, EtlRun, SourceHealth
 
-from app.schemas import (DailySummary, EtlRun, Observation, ObservationCreate, SourceHealth,
-                         Station, StationCreate, StationUpdate)
-
-NO_ID = {"_id": 0}      # MongoDB's internal identifier is not part of our contract
-
+NO_ID = {"_id": 0}
 
 class AlreadyExists(Exception):
     pass
 
-
 class NotFound(Exception):
     pass
 
-
 class MongoRepository:
     def __init__(self, db: AsyncDatabase) -> None:
-        self.stations = db.stations
-        self.observations = db.observations
+        self.pathways = db.pathways
+        self.reactions = db.reactions
+        self.molecules = db.molecules
+        self.genes = db.genes
         self.runs = db.etl_runs
 
-    # ----- stations
-    async def create_station(self, data: StationCreate) -> Station:
-        station = Station(**data.model_dump(), created_at=datetime.now(timezone.utc))
-        try:
-            await self.stations.insert_one(station.model_dump())
-        except DuplicateKeyError:
-            raise AlreadyExists(data.station_id) from None
-        return station
+    # Shows the used categories that classify the accepted pathways.
+    async def list_categories(self) -> list[str]:
+        return sorted(await self.pathways.distinct("category"))
+    
+    # All pathway functions.
+    async def get_pathway(self, st_id: str) -> Pathway:
+        doc = await self.pathways.find_one({"st_id": st_id}, NO_ID)
+        if doc is None: raise NotFound(st_id)
+        return Pathway(**doc)
+    
+    # Category added to be able to get pathways from specific groups in this classification.
+    async def list_pathways(self, limit: int, offset: int,
+            category: str | None = None) -> tuple[list[Pathway], int]:
+        query = {} if category is None else {"category": category}
+        cursor = (self.pathways.find(query, NO_ID)
+            .sort([("category", 1), ("name", 1)]).skip(offset).limit(limit))
+        items = [Pathway(**doc) async for doc in cursor]
+        return items, await self.pathways.count_documents(query)
+    
+    # Category added to be able to get pathways from specific groups in this classification.
+    async def all_pathways(self, category: str | None = None) -> list[Pathway]:
+        query = {} if category is None else {"category": category}
+        return [Pathway(**doc) async for doc in 
+            self.pathways.find({query}, NO_ID).sort([("category", 1), ("name", 1)])]
 
-    async def list_stations(self, limit: int, offset: int) -> tuple[list[Station], int]:
-        cursor = self.stations.find({}, NO_ID).sort("station_id").skip(offset).limit(limit)
-        items = [Station(**doc) async for doc in cursor]
-        return items, await self.stations.count_documents({})
+    # All reaction functions.
+    async def get_reaction(self, st_id: str) -> Reaction:
+        doc = await self.reactions.find_one({"st_id": st_id}, NO_ID)
+        if doc is None: raise NotFound(st_id)
+        return Reaction(**doc)
+    
+    # Auxiliary method used to both check if the pathway exists and build the query for the filter if it's not None, added to avoid code repetition. 
+    async def _reaction_query(self, pathway_id: str | None) -> dict:
+        if pathway_id is None: return {}
+        await self.get_pathway(pathway_id)
+        return {"pathway_ids": pathway_id}
+    
+    # Pathway added to be able to get reactions only from a specific pathway.
+    async def list_reactions(self, limit: int, offset: int,
+            pathway_id: str | None = None) -> tuple[list[Reaction], int]:
+        query = await self._reaction_query(pathway_id)
+        cursor = self.reactions.find(query, NO_ID).sort("name").skip(offset).limit(limit)
+        items = [Reaction(**doc) async for doc in cursor]
+        return items, await self.reactions.count_documents(query)
+    
+    # Pathway added to be able to get reactions only from a specific pathway.
+    async def all_reactions(self, pathway_id: str | None = None) -> list[Reaction]:
+        query = await self._reaction_query(pathway_id)
+        return [Reaction(**doc) async for doc in 
+            self.reactions.find(query, NO_ID).sort("name")]
+    
+    # All molecule methods.
+    async def get_molecule(self, mol_id: str) -> Molecule:
+        doc = await self.molecules.find_one({"mol_id": mol_id}, NO_ID)
+        if doc is None: raise NotFound(mol_id)
+        return Molecule(**doc)
+    
+    # Main method that obtains the reactions where a molecule is involved for the exploration feature.
+    async def list_molecule_reactions(self, mol_id: str, limit: int, offset: int) -> tuple[list[Reaction], int]:
+        await self.get_molecule(mol_id)
+        query = {"participants": mol_id}
+        cursor = self.reactions.find(query, NO_ID).sort("name").skip(offset).limit(limit)
+        items = [Reaction(**doc) async for doc in cursor]
+        return items, await self.reactions.count_documents(query)
+    
+     # Auxiliary method used to build the query, taking into account if we want proteins, others or all molecules, and if we want to take into account common molecules (ATP, water, ..) (only them, exlding them or everything), added to avoid code repetition. 
+    def _molecule_query(self, kind: str | None, is_common: bool | None) -> dict:
+        query = {}
+        if kind is not None: query["kind"] = kind
+        if is_common is not None: query["is_common"] = is_common
+        return query
+    
+    # Kind added to be able to get either proteins or other molecules, and is_common, to take common molecules into account or not.
+    async def list_molecules(self, limit: int, offset: int,
+        kind: str | None = None, is_common: bool | None = None) -> list[Molecule]:
+        query = self._molecule_query(kind, is_common)
+        cursor = self.molecules.find(query, NO_ID).sort("name").skip(offset).limit(limit)
+        items = [Molecule(**doc) async for doc in cursor]
+        return items, await self.molecules.count_documents(query)
+    
+    # Kind added to be able to get either proteins or other molecules, and is_common, to take common molecules into account or not.
+    async def all_molecules(self, kind: str | None = None, is_common: bool | None = None) -> list[Molecule]:
+        query = self._molecule_query(kind, is_common)
+        return [Molecule(**doc) async for doc in 
+            self.molecules.find(query, NO_ID).sort("name")]
+    
+    # All gene methods.
+    async def get_gene(self, gene_id: str) -> Gene:
+        doc = await self.genes.find_one({"gene_id": gene_id}, NO_ID)
+        if doc is None: raise NotFound(gene_id)
+        return Gene(**doc)
+    
+    # Chromosome added to be able to get gens from a specific chormosome, including mithocondrial DNA.
+    async def list_genes(self, limit: int, offset: int,
+        chromosome: str | None = None) -> tuple[list[Gene], int]:
+        query = {} if chromosome is None else {"chromosome": chromosome}
+        cursor = self.genes.find(query, NO_ID).sort("symbol").skip(offset).limit(limit)
+        items = [Gene(**doc) async for doc in cursor]
+        return items, await self.genes.count_documents(query)
 
-    async def all_stations(self) -> list[Station]:
-        return [Station(**doc) async for doc in self.stations.find({}, NO_ID).sort("station_id")]
-
-    async def get_station(self, station_id: str) -> Station:
-        doc = await self.stations.find_one({"station_id": station_id}, NO_ID)
-        if doc is None:
-            raise NotFound(station_id)
-        return Station(**doc)
-
-    async def replace_station(self, station_id: str, data: StationUpdate) -> Station:
-        doc = await self.stations.find_one_and_update(
-            {"station_id": station_id}, {"$set": data.model_dump()},
-            projection=NO_ID, return_document=ReturnDocument.AFTER)
-        if doc is None:
-            raise NotFound(station_id)
-        return Station(**doc)
-
-    async def delete_station(self, station_id: str) -> None:
-        result = await self.stations.delete_one({"station_id": station_id})
-        if result.deleted_count == 0:
-            raise NotFound(station_id)
-        await self.observations.delete_many({"station_id": station_id})
-
-    # ----- observations
-    async def add_observation(self, station_id: str, data: ObservationCreate) -> Observation:
-        await self.get_station(station_id)
-        observation = Observation(station_id=station_id, **data.model_dump())
-        try:
-            await self.observations.insert_one(observation.model_dump())
-        except DuplicateKeyError:
-            raise AlreadyExists(station_id) from None
-        return observation
-
-    async def list_observations(self, station_id: str, limit: int,
-                                offset: int) -> tuple[list[Observation], int]:
-        await self.get_station(station_id)
-        query = {"station_id": station_id}
-        cursor = self.observations.find(query, NO_ID).sort("time", -1).skip(offset).limit(limit)
-        items = [Observation(**doc) async for doc in cursor]
-        return items, await self.observations.count_documents(query)
-
-    async def upsert_observations(self, station_id: str, rows: list[dict]) -> dict:
-        """Idempotent write: running it twice with the same rows changes nothing."""
-        if not rows:
-            return {"inserted": 0, "updated": 0}
-        operations = [
-            UpdateOne({"station_id": station_id, "time": row["time"]},
-                      {"$set": {"temperature_c": row["temperature_c"],
-                                "humidity_pct": row["humidity_pct"]}},
-                      upsert=True)
-            for row in rows]
-        result = await self.observations.bulk_write(operations, ordered=False)
-        return {"inserted": result.upserted_count, "updated": result.modified_count}
-
-    async def daily_summary(self, station_id: str, start: datetime,
-                            end: datetime) -> list[DailySummary]:
-        await self.get_station(station_id)
-        pipeline = [
-            {"$match": {"station_id": station_id, "time": {"$gte": start, "$lt": end}}},
-            {"$group": {
-                "_id": {"$dateToString": {"format": "%Y-%m-%d", "date": "$time"}},
-                "observations": {"$sum": 1},
-                "temperature_min": {"$min": "$temperature_c"},
-                "temperature_avg": {"$avg": "$temperature_c"},
-                "temperature_max": {"$max": "$temperature_c"},
-                "humidity_avg": {"$avg": "$humidity_pct"}}},
-            {"$sort": {"_id": 1}},
-        ]
-        cursor = await self.observations.aggregate(pipeline)
-        return [DailySummary(day=doc.pop("_id"), **doc) async for doc in cursor]
-
-    # ----- ETL runs
-    async def create_run(self, source: str, past_days: int) -> EtlRun:
-        run = EtlRun(run_id=uuid.uuid4().hex, source=source, status="running",
-                     past_days=past_days, started_at=datetime.now(timezone.utc))
-        await self.runs.insert_one(run.model_dump())
-        return run
-
-    async def finish_run(self, run_id: str, status: str, errors: list[str], **counts) -> None:
-        await self.runs.update_one({"run_id": run_id}, {"$set": {
-            "status": status, "errors": errors, "finished_at": datetime.now(timezone.utc),
-            **counts}})
+    # Chromosome added to be able to get gens from a specific chormosome, including mithocondrial DNA.
+    async def all_genes(self, chromosome: str | None = None) -> list[Gene]:
+        query = {} if chromosome is None else {"chromosome": chromosome}
+        return [Gene(**doc) async for doc in 
+            self.genes.find(query, NO_ID).sort("symbol")]
 
     async def get_run(self, source: str, run_id: str) -> EtlRun:
         doc = await self.runs.find_one({"source": source, "run_id": run_id}, NO_ID)
-        if doc is None:
-            raise NotFound(run_id)
+        if doc is None: raise NotFound(run_id)
         return EtlRun(**doc)
 
     async def list_runs(self, source: str, limit: int, offset: int) -> tuple[list[EtlRun], int]:
@@ -135,18 +139,36 @@ class MongoRepository:
         cursor = self.runs.find(query, NO_ID).sort("started_at", -1).skip(offset).limit(limit)
         items = [EtlRun(**doc) async for doc in cursor]
         return items, await self.runs.count_documents(query)
+    
+    # Propagating the changes done to the EtlRun class (here force replaces past days).
+    async def create_run(self, source: str, force: bool) -> EtlRun:
+        run = EtlRun(run_id=uuid.uuid4().hex, source=source, status="running",
+            force=force, started_at=datetime.now(timezone.utc))
+        await self.runs.insert_one(run.model_dump())
+        return run
 
+    # Release added to keep track of the used API's version.
+    async def finish_run(self, run_id: str, status: str, 
+        release: str | None, errors: list[str], **counts) -> None:
+        await self.runs.update_one({"run_id": run_id}, {"$set": {
+            "status": status, "errors": errors, "release": release,
+            "finished_at": datetime.now(timezone.utc), **counts}})
+    
+    # Propagating the changes done to the EtlRun class (here checked and changed replace success).
     async def source_health(self, source: str) -> SourceHealth:
         newest_first = [("started_at", -1)]
-        last = await self.runs.find_one({"source": source, "status": {"$ne": "running"}},
-                                        NO_ID, sort=newest_first)
-        success = await self.runs.find_one({"source": source, "status": "succeeded"},
-                                           NO_ID, sort=newest_first)
+        last = await self.runs.find_one({"source": source, 
+            "status": {"$ne": "running"}}, NO_ID, sort=newest_first)
+        checked = await self.runs.find_one({"source": source, 
+            "status": {"$in": ["succeeded", "skipped"]}}, NO_ID, sort=newest_first)
+        changed = await self.runs.find_one({"source": source,
+            "status": {"$in": ["succeeded", "partial"]}}, NO_ID, sort=newest_first)
         return SourceHealth(
             last_run_status=last["status"] if last else None,
-            last_success=success["finished_at"] if success else None,
-            last_error=last["errors"][0] if last and last["errors"] else None)
-
+            last_checked=checked["finished_at"] if checked else None,
+            last_changed=changed["finished_at"] if changed else None,
+            last_error=last["errors"][0] if last and last["errors"] else None,
+            release=checked["release"] if checked else None)
 
 def get_repository(request: Request) -> MongoRepository:
     """FastAPI dependency: a repository bound to the database opened at start-up."""

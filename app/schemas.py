@@ -121,7 +121,10 @@ class Molecule(BaseModel):
 # Auxiliary class related to the related genes (evolved fro the same gene).
 class Paralogue(BaseModel):
     gene_id: GeneId
-    identity: float
+    symbol: str | None = Field(default=None, examples=["HK2"])
+    identity: float = Field(ge=0, le=100,
+        description="Percentage of this gene's protein that is identical to the related one")
+    stored: bool = Field(default=False, description="True if the related gene has an entry in the database")
 
 # Main class representing the human gens that codify the pathway's proteins.
 class Gene(BaseModel):
