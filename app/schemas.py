@@ -1,7 +1,4 @@
-"""
-Response models of the API: pathways, reactions, molecules (proteins and others), genes, and ETL and health status.
-"""
-from datetime import date
+"""Response models of the API: pathways, reactions, molecules (proteins and others), genes, and ETL and health status.""" 
 from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, Field, computed_field
 
@@ -11,14 +8,21 @@ MOLECULE_ID_PATTERN = r"^(CHEBI:\d+|[A-Z0-9]{6,10}(-\d+)?)$"
 ENSEMBL_GENE_PATTERN = r"^ENSG\d{11}$"
 REACTOME_EXPORTER = "https://reactome.org/ContentService/exporter"
 
-# Type declarations: id of reactome entries, molecules and genes, rule to pick the first shown reaction and type of enzymes and molecules.
+# Type declarations: id of reactome entries, molecules and genes, rule to pick the first shown reaction and type of enzymes and molecules, as well as the chromosome possibilities.
 ReactomeId = Annotated[str, Field(pattern=REACTOME_ID_PATTERN, examples=["R-HSA-70171"])]
 MoleculeId = Annotated[str, Field(pattern=MOLECULE_ID_PATTERN, examples=["P19367"])]
 GeneId = Annotated[str, Field(pattern=ENSEMBL_GENE_PATTERN, examples=["ENSG00000156515"])]
 EntryRule = Literal["no_predecessor", "first_listed"]
 CatalystKind = Literal["protein", "set", "complex"]
 MoleculeKind = Literal["protein", "small_molecule"]
+ChromosomeKind = Literal["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", 
+    "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "X", "Y", "MT"]
 RunStatus = Literal["running", "succeeded", "partial", "skipped", "failed"] # skipped added when the run is not done due to the lack of data changes.
+
+# Main class used as a wrapper for the list of pathways' type classification.
+class CategoryList(BaseModel):
+    """The categories of the stored pathways, in alphabetical order."""
+    items: list[str] = Field(min_length=1, examples=[["Energy metabolism", "Genetic information"]])
 
 # Auxiliary class for pathways and reactions.
 class PaperCount(BaseModel):
@@ -132,7 +136,7 @@ class Gene(BaseModel):
     gene_id: GeneId
     version: int = Field(ge=1, examples=[27])
     symbol: str = Field(min_length=1, examples=["HK1"])
-    chromosome: str = Field(min_length=1, examples=["10", "X", "MT"],
+    chromosome: ChromosomeKind | None = Field(default=None, examples=["10", "X", "MT"],
         description="The chromosome the gene belongs to (including mitochondrial DNA")
     length: int = Field(ge=1, examples=[133514], description="Size of the gene in nucleotides")
     proteins: list[MoleculeId] = Field(default=[], description="Stored proteins encoded by this gene")
@@ -169,6 +173,12 @@ class Health(BaseModel):
     sources: dict[str, SourceHealth]
 
 # Page versions of the previous classes.
+class PathwayPage(BaseModel):
+    items: list[Pathway]
+    total: int
+    limit: int
+    offset: int
+
 class ReactionPage(BaseModel):
     items: list[Reaction]
     total: int
@@ -177,6 +187,12 @@ class ReactionPage(BaseModel):
 
 class MoleculePage(BaseModel):
     items: list[Molecule]
+    total: int
+    limit: int
+    offset: int
+
+class GenePage(BaseModel):
+    items: list[Gene]
     total: int
     limit: int
     offset: int

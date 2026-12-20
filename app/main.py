@@ -1,18 +1,20 @@
 from fastapi import FastAPI, Request, Response
 from pymongo.errors import PyMongoError
-
 from app.db import lifespan
 from app.etl import SOURCE
 from app.repository import MongoRepository
-from app.routers import analytics, etl, stations
+from app.routers import analytics, etl, pathways, reactions, molecules, genes
 from app.schemas import Health
 
-app = FastAPI(title="WeatherVault", version="2.0.0", lifespan=lifespan,
-              description="Weather observations as a service (Distributed Computing hands-on).")
-app.include_router(stations.router)
+# Changed name and description, and added the routes from all the files (data models, etl and analytics).
+app = FastAPI(title="BiologicalProcessAnalysis", version="2.0.0", lifespan=lifespan,
+              description="Biological processes explorer that also offers different analytical processes to its users.")
+app.include_router(pathways.router)
+app.include_router(reactions.router)
+app.include_router(molecules.router)
+app.include_router(genes.router)
 app.include_router(etl.router)
 app.include_router(analytics.router)
-
 
 @app.get("/health", response_model=Health, tags=["meta"])
 async def health(request: Request, response: Response):

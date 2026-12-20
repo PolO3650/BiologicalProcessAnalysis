@@ -2,9 +2,7 @@
 import uuid
 from datetime import datetime, timezone
 from fastapi import Request
-from pymongo import ReturnDocument, UpdateOne
 from pymongo.asynchronous.database import AsyncDatabase
-from pymongo.errors import DuplicateKeyError
 from app.schemas import Pathway, Reaction, Molecule, Gene, EtlRun, SourceHealth
 
 NO_ID = {"_id": 0}
@@ -16,6 +14,7 @@ class NotFound(Exception):
     pass
 
 class MongoRepository:
+    # Adapted to have entries for all the model's entities.
     def __init__(self, db: AsyncDatabase) -> None:
         self.pathways = db.pathways
         self.reactions = db.reactions
@@ -54,23 +53,35 @@ class MongoRepository:
         if doc is None: raise NotFound(st_id)
         return Reaction(**doc)
     
-    # Auxiliary method used to both check if the pathway exists and build the query for the filter if it's not None, added to avoid code repetition. 
-    async def _reaction_query(self, pathway_id: str | None) -> dict:
-        if pathway_id is None: return {}
-        await self.get_pathway(pathway_id)
-        return {"pathway_ids": pathway_id}
+    # Auxiliary method used to both check if the pathway and/or the molecule passed exist and build the query for the filter if it's not None, added to avoid code repetition. 
+    async def _reaction_query(self, pathway_id: str | None, mol_id: str | None = None) -> dict:
+        query = {}
+        if pathway_id is not None:
+            try:
+                await self.get_pathway(pathway_id)
+            except NotFound:
+                raise NotFound(f"Pathway '{pathway_id}'") from None
+            query["pathway_ids"] = pathway_id
+        if mol_id is not None:
+            try:
+                await self.get_molecule(mol_id)
+            except NotFound:
+                raise NotFound(f"Molecule '{mol_id}'") from None
+            query["participants"] = mol_id
+        return query
     
-    # Pathway added to be able to get reactions only from a specific pathway.
-    async def list_reactions(self, limit: int, offset: int,
-            pathway_id: str | None = None) -> tuple[list[Reaction], int]:
-        query = await self._reaction_query(pathway_id)
+    # Pathway and molecule ids added to be able to get reactions only from a specific pathway or containing specific molecules.
+    async def list_reactions(self, limit: int, offset: int, pathway_id: str | None = None, 
+        mol_id: str | None = None) -> tuple[list[Reaction], int]:
+        query = await self._reaction_query(pathway_id, mol_id)
         cursor = self.reactions.find(query, NO_ID).sort("name").skip(offset).limit(limit)
         items = [Reaction(**doc) async for doc in cursor]
         return items, await self.reactions.count_documents(query)
     
-    # Pathway added to be able to get reactions only from a specific pathway.
-    async def all_reactions(self, pathway_id: str | None = None) -> list[Reaction]:
-        query = await self._reaction_query(pathway_id)
+    # Pathway and molecule ids added to be able to get reactions only from a specific pathway or containing specific molecules.
+    async def all_reactions(self, pathway_id: str | None = None, 
+        mol_id: str | None = None) -> list[Reaction]:
+        query = await self._reaction_query(pathway_id, mol_id)
         return [Reaction(**doc) async for doc in 
             self.reactions.find(query, NO_ID).sort("name")]
     
@@ -80,15 +91,7 @@ class MongoRepository:
         if doc is None: raise NotFound(mol_id)
         return Molecule(**doc)
     
-    # Main method that obtains the reactions where a molecule is involved for the exploration feature.
-    async def list_molecule_reactions(self, mol_id: str, limit: int, offset: int) -> tuple[list[Reaction], int]:
-        await self.get_molecule(mol_id)
-        query = {"participants": mol_id}
-        cursor = self.reactions.find(query, NO_ID).sort("name").skip(offset).limit(limit)
-        items = [Reaction(**doc) async for doc in cursor]
-        return items, await self.reactions.count_documents(query)
-    
-     # Auxiliary method used to build the query, taking into account if we want proteins, others or all molecules, and if we want to take into account common molecules (ATP, water, ..) (only them, exlding them or everything), added to avoid code repetition. 
+    # Auxiliary method used to build the query, taking into account if we want proteins, others or all molecules, and if we want to take into account common molecules (ATP, water, ..) (only them, exlding them or everything), added to avoid code repetition. 
     def _molecule_query(self, kind: str | None, is_common: bool | None) -> dict:
         query = {}
         if kind is not None: query["kind"] = kind
@@ -162,7 +165,7 @@ class MongoRepository:
         checked = await self.runs.find_one({"source": source, 
             "status": {"$in": ["succeeded", "skipped"]}}, NO_ID, sort=newest_first)
         changed = await self.runs.find_one({"source": source,
-            "status": {"$in": ["succeeded", "partial"]}}, NO_ID, sort=newest_first)
+            "status": "succeeded"}, NO_ID, sort=newest_first)
         return SourceHealth(
             last_run_status=last["status"] if last else None,
             last_checked=checked["finished_at"] if checked else None,
