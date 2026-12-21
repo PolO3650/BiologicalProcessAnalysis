@@ -12,10 +12,11 @@ class Settings(BaseSettings):
     processes_url: str = "https://reactome.org/ContentService" # API url for the processes and reactions.
     proteins_url: str = "https://rest.uniprot.org" # API url for the proteins.
     genes_url: str = "https://rest.ensembl.org" # API url for the genes.
-    source_timeout_s: float = 10.0 # common value for all sources, doubled because of ensembl.
+    source_timeout_s: float = 20.0 # common value for all sources, quadrupled because of ensembl and the post message.
     source_max_attempts: int = 4 # common value for all sources.
     source_backoff_s: float = 0.5 # common value for all sources.
     ensembl_request_pause_s: float = 0.08 # required by ensembl to not surpass the rate of 15 calls per second.
+    default_request_pause_s: float = 0.01 # pause value to use for the other APIs to avoid overwhelming them with requests.
     catalog_file: str = "catalog.json" # file with the common molecules and the category classification.
     etl_interval_minutes: int = 24 * 60 # minutes of a day, as the etl runs need to be done daily.
     log_level: str = "INFO"
