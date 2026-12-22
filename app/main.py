@@ -10,6 +10,7 @@ from app.schemas import Health
 app = FastAPI(title="BiologicalProcessAnalysis", version="2.0.0", lifespan=lifespan,
               description="Biological processes explorer that also offers different analytical processes to its users.")
 app.include_router(pathways.router)
+app.include_router(pathways.categories_router)
 app.include_router(reactions.router)
 app.include_router(molecules.router)
 app.include_router(genes.router)

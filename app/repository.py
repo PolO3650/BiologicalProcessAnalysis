@@ -2,8 +2,9 @@
 import uuid
 from datetime import datetime, timezone
 from fastapi import Request
-from pymongo.asynchronous.database import AsyncDatabase
-from app.schemas import Pathway, Reaction, Molecule, Gene, EtlRun, SourceHealth
+from pymongo import UpdateOne
+from pymongo.asynchronous.database import AsyncDatabase, AsyncCollection
+from app.schemas import Pathway, ProteinInfo, Reaction, Molecule, Gene, EtlRun, SourceHealth
 
 NO_ID = {"_id": 0}
 
@@ -45,7 +46,7 @@ class MongoRepository:
     async def all_pathways(self, category: str | None = None) -> list[Pathway]:
         query = {} if category is None else {"category": category}
         return [Pathway(**doc) async for doc in 
-            self.pathways.find({query}, NO_ID).sort([("category", 1), ("name", 1)])]
+            self.pathways.find(query, NO_ID).sort([("category", 1), ("name", 1)])]
 
     # All reaction functions.
     async def get_reaction(self, st_id: str) -> Reaction:
@@ -91,7 +92,7 @@ class MongoRepository:
         if doc is None: raise NotFound(mol_id)
         return Molecule(**doc)
     
-    # Auxiliary method used to build the query, taking into account if we want proteins, others or all molecules, and if we want to take into account common molecules (ATP, water, ..) (only them, exlding them or everything), added to avoid code repetition. 
+    # Auxiliary method used to build the query, taking into account if we want proteins, others or all molecules, and if we want to take into account common molecules (ATP, water, ..) (only them, excluding them or everything), added to avoid code repetition. 
     def _molecule_query(self, kind: str | None, is_common: bool | None) -> dict:
         query = {}
         if kind is not None: query["kind"] = kind
@@ -118,7 +119,7 @@ class MongoRepository:
         if doc is None: raise NotFound(gene_id)
         return Gene(**doc)
     
-    # Chromosome added to be able to get gens from a specific chormosome, including mithocondrial DNA.
+    # Chromosome added to be able to get genes from a specific chormosome, including mithocondrial DNA.
     async def list_genes(self, limit: int, offset: int,
         chromosome: str | None = None) -> tuple[list[Gene], int]:
         query = {} if chromosome is None else {"chromosome": chromosome}
@@ -126,7 +127,7 @@ class MongoRepository:
         items = [Gene(**doc) async for doc in cursor]
         return items, await self.genes.count_documents(query)
 
-    # Chromosome added to be able to get gens from a specific chormosome, including mithocondrial DNA.
+    # Chromosome added to be able to get genes from a specific chormosome, including mithocondrial DNA.
     async def all_genes(self, chromosome: str | None = None) -> list[Gene]:
         query = {} if chromosome is None else {"chromosome": chromosome}
         return [Gene(**doc) async for doc in 
@@ -157,6 +158,13 @@ class MongoRepository:
             "status": status, "errors": errors, "release": release,
             "finished_at": datetime.now(timezone.utc), **counts}})
     
+    # Fetches the last run that loaded data either completely or partially, which will be checked to decide if a new run can be skipped or not.
+    async def last_load(self, source: str) -> EtlRun | None:
+        """Obtains the last run of a source that stored data (None if there isn't any)."""
+        doc = await self.runs.find_one({"source": source,
+            "status": {"$in": ["succeeded", "partial"]}}, NO_ID, sort=[("started_at", -1)])
+        return EtlRun(**doc) if doc else None
+    
     # Propagating the changes done to the EtlRun class (here checked and changed replace success).
     async def source_health(self, source: str) -> SourceHealth:
         newest_first = [("started_at", -1)]
@@ -172,6 +180,43 @@ class MongoRepository:
             last_changed=changed["finished_at"] if changed else None,
             last_error=last["errors"][0] if last and last["errors"] else None,
             release=checked["release"] if checked else None)
+
+    # Save methods for each database model, and common upsert (joined as it has the same structure for everyone).
+    # Auxiliary method that saves a list of documents in a given collection, used by all the save methods below, specific for each database model.
+    async def _upsert(self, collection: AsyncCollection, key: str, documents: list[dict]) -> dict:
+        """Idempotent write: running it twice with the same rows changes nothing: inserts the new documents and updates the existent ones."""
+        if not documents:
+            return {"inserted": 0, "updated": 0}
+        # Its general structure allows all save functions to work without changing code (key is always the id of all collections, and set has all the required parameters).
+        operations = [UpdateOne({key: document[key]}, 
+            {"$set": document}, upsert=True) for document in documents]
+        result = await collection.bulk_write(operations, ordered=False)
+        return {"inserted": result.upserted_count, "updated": result.modified_count}
+
+    # Pathway store method: passes a list of pathway dictionaries to store in the database.
+    async def save_pathways(self, pathways: list[Pathway]) -> dict:
+        return await self._upsert(self.pathways, "st_id", # st_id is the key.
+            [pathway.model_dump() for pathway in pathways])
+
+    # Reaction store method: passes a list of reaction dictionaries to store in the database, combined with the participants' info that is not present in the reaction class.
+    async def save_reactions(self, reactions: list[Reaction], participants: dict[str, list[str]]) -> dict:
+        return await self._upsert(self.reactions, "st_id", # st_id is the key.
+            [reaction.model_dump() | {"participants": participants[reaction.st_id]} for reaction in reactions])
+
+    # Molecule store method: passes a list of molecule dictionaries to store in the database, excluding the protein information, as this is handled by a separate etl: if we didn't exclude it, we would lose information.
+    async def save_molecules(self, molecules: list[Molecule]) -> dict:
+        return await self._upsert(self.molecules, "mol_id", # mol_id is the key.
+            [molecule.model_dump(exclude={"protein"}) for molecule in molecules])
+
+    # Protein complementary info store method: passes a list of protein info dictionaries to store in the database: it has to be handled separately as it's done in a different etl than the molecules (so the molecule always exists) to avoid data loss.
+    async def save_protein(self, mol_id: str, protein: ProteinInfo) -> dict:
+        return await self._upsert(self.molecules, "mol_id", # mol_id is the key.
+            [{"mol_id": mol_id, "protein": protein.model_dump()}])
+
+    # Gene store method: passes a list of gene dictionaries to store in the database.
+    async def save_genes(self, genes: list[Gene]) -> dict:
+        return await self._upsert(self.genes, "gene_id", # gene_id is the key.
+            [gene.model_dump() for gene in genes])
 
 def get_repository(request: Request) -> MongoRepository:
     """FastAPI dependency: a repository bound to the database opened at start-up."""

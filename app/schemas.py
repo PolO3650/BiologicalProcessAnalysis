@@ -2,7 +2,7 @@
 from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, Field, computed_field
 
-# Human reactome entries' identifier (pathways and reactions), genes and molecules' ids (proteins or others),  and link to export pathways and reacttions' drawings.
+# Human reactome entries' identifier (pathways and reactions), genes and molecules' ids (proteins or others), and link to export pathways and reactions' drawings.
 REACTOME_ID_PATTERN = r"^R-HSA-\d+$"
 MOLECULE_ID_PATTERN = r"^(CHEBI:\d+|[A-Z0-9]{6,10}(-\d+)?)$"
 ENSEMBL_GENE_PATTERN = r"^ENSG\d{11}$"
@@ -70,9 +70,9 @@ class Reaction(BaseModel):
     pathway_ids: list[ReactomeId] = Field(min_length=1, 
         description="Pathways the step belongs to")
     preceding: list[ReactomeId] = Field(default=[], 
-        description="Immediate preceding steps from the stored reactions")
+        description="Immediate preceding steps (which, for certain cases, can contain ids from reactions outside of the database")
     following: list[ReactomeId] = Field(default=[], 
-        description="Immediate following steps from the stored reactions")
+        description="Immediate following steps from the stored reactions (built from preceding)")
     inputs: list[MoleculeId] = Field(default=[], 
         examples=[["CHEBI:4167", "CHEBI:30616"]])
     outputs: list[MoleculeId] = Field(default=[], 
@@ -122,7 +122,7 @@ class Molecule(BaseModel):
     pathway_count: int = Field(default=0, ge=0, description="Number of stored pathways it takes part in")
     protein: ProteinInfo | None = Field(default=None, description="Extra protein data, which is null for small molecules")
 
-# Auxiliary class related to the related genes (evolved fro the same gene).
+# Auxiliary class related to the related genes (evolved from the same gene).
 class Paralogue(BaseModel):
     gene_id: GeneId
     symbol: str | None = Field(default=None, examples=["HK2"])
@@ -130,14 +130,14 @@ class Paralogue(BaseModel):
         description="Percentage of this gene's protein that is identical to the related one")
     stored: bool = Field(default=False, description="True if the related gene has an entry in the database")
 
-# Main class representing the human gens that codify the pathway's proteins.
+# Main class representing the human genes that codify the pathway's proteins.
 class Gene(BaseModel):
     """A human gene."""
     gene_id: GeneId
     version: int = Field(ge=1, examples=[27])
     symbol: str = Field(min_length=1, examples=["HK1"])
     chromosome: ChromosomeKind | None = Field(default=None, examples=["10", "X", "MT"],
-        description="The chromosome the gene belongs to (including mitochondrial DNA")
+        description="The chromosome the gene belongs to (including mitochondrial DNA)")
     length: int = Field(ge=1, examples=[133514], description="Size of the gene in nucleotides")
     proteins: list[MoleculeId] = Field(default=[], description="Stored proteins encoded by this gene")
     paralogues: list[Paralogue] = Field(default=[], description="Related genes in the human genome")
@@ -161,7 +161,7 @@ class EtlRun(BaseModel):
 class SourceHealth(BaseModel):
     last_run_status: RunStatus | None
     last_checked: AwareDatetime | None = Field(
-        description="Last time the source was checked (data up to date, sucess/skipped).")
+        description="Last time the source was checked (data up to date, success/skipped).")
     last_changed: AwareDatetime | None = Field(
         description="Last time data was loaded from the source (success)")
     last_error: str | None

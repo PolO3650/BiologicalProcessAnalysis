@@ -34,7 +34,7 @@ async def reactome_entry(http: AsyncClient, settings: Settings, st_id: str) -> d
 # Fetches the data (list) of all the reactions (ids) of a given pathway, using an auxiliary method for list transformation.
 async def reactome_reaction_ids(http: AsyncClient, settings: Settings, pathway_id: str) -> list[str]:
     """Obtains the IDs of every pathway's reaction inside a pathway (sub-pathways included, which will be simplified later), in list form."""
-    url = f"{settings.processes_url}/data/pathway/{pathway_id}/containedEvents/stId"
+    url = f"{settings.processes_url}/data/pathway/{pathway_id}/containedEvents/stId" # This endpoint already provides the reactions of the subpathways found as pathways steps, simplifying the code later on.
     response = await fetch(http, settings, url, settings.default_request_pause_s)
     return parse_id_list(response.text)
 
@@ -75,11 +75,32 @@ def version_of(entry_json: dict) -> int:
     """Obtains the version number written at the end of the entry's id."""
     return int(entry_json["stIdVersion"].rsplit(".", 1)[1])
 
+# Auxiliary method that recursively finds the year of every paper in a response, because reactome only fully writes a paper the first time it shows up, and just uses its id in the other places, which can come before the article reference part.
+def years_by_paper(event_data: dict | list) -> dict[int, int]:
+    """Obtains the year of every paper found in the response, keyed by the paper's dbId, pairing both values, by recursively exploring the dictionary structure of the event response."""
+    years = {}
+    if isinstance(event_data, dict):
+        # A dictionary can be the first time the article is referenced, so if both fields exist inside we can store the data, otherwise we continue exploring through the dictionary fields with recursive calls.
+        if "dbId" in event_data and event_data.get("year"):
+            years[event_data["dbId"]] = event_data["year"]
+        else:
+            for value in event_data.values():
+                years.update(years_by_paper(value)) # Update merges dictionaries, either if they have new values or are empty.
+    elif isinstance(event_data, list):
+        #  A list can also contain the first reference to a paper (inside a dictionary) so we also explore inside, and the cases with single values inside will end at the next recursive call.
+        for value in event_data:
+            years.update(years_by_paper(value))
+    # Anything that isn't a list or a dictionary can't have a year so it's a base case and we return the empty dictionary.
+    return years
+
 # Auxiliary method that counts how many papers per year were published for the reactions/pathways, first through a counter dictionary and then converting it to a list of schema objects.
 def papers_of(event_json: dict) -> list[PaperCount]:
     """Obtains the number of papers about a pathway or a reaction per year, sorted by year."""
-    # Builds a year dictionary from the literature reference values, skipping anything that's not a paper, building a year list that in turn gets turned into a counter.
-    years = Counter(ref["year"] for ref in event_json.get("literatureReference", []) if ref.get("year"))
+    # Builds a dictionary with the ids and the dates of all the papers present in the response, as there can be cases where inside the literature references only an id is present instead of the whole information.
+    paper_years = years_by_paper(event_json)
+    # Builds a year dictionary from the literature reference values, skipping anything that's not a paper, building a year list that in turn gets turned into a counter, completing the missing information with the dictionary obtained in the first step.
+    years = Counter(paper_years[db_id(reference)] for reference 
+        in event_json.get("literatureReference", []) if db_id(reference) in paper_years)
     # Sorts the years list from the counter and creates the paper count objects from it.
     return [PaperCount(year=year, count=count) for year, count in sorted(years.items())]
 
@@ -128,7 +149,7 @@ def to_pathway(pathway_json: dict, reactions: list[Reaction], category: str) -> 
         compartments=[compartment["displayName"] for compartment in pathway_json.get("compartment", [])], # Empty protects against missing compartment fields.
         entry_steps=entry_steps,
         entry_rule=entry_rule,
-        papers_per_year=[PaperCount(year=year, count=count) for year, count in sorted(total_paper_counts.items())]) # Sort again (pathways papers aren't sorted) and build the list of objects the same as as the  papers of function does.
+        papers_per_year=[PaperCount(year=year, count=count) for year, count in sorted(total_paper_counts.items())]) # Sort again (pathways papers aren't sorted) and build the list of objects the same way as as the papers of function does.
 
 # Builds a reaction through the api output with all the fields defined in the class, leaving following empty to be filled later on. 
 def to_reaction(reaction_json: dict, participants: list[dict], pathway_ids: list[str]) -> Reaction:
@@ -161,7 +182,7 @@ def to_reaction(reaction_json: dict, participants: list[dict], pathway_ids: list
         name=reaction_json["displayName"],
         summary=reaction_json["summation"][0]["text"] if reaction_json.get("summation") else "", # Default added, "", if it's missing, which can happen.
         pathway_ids=pathway_ids, # Comes from a different part of the etl code.
-        preceding=[event["stId"] for event in reaction_json.get("precedingEvent", [])], # It can be empty hence the default in get.
+        preceding=[event["stId"] if isinstance(event, dict) else f"R-HSA-{event}" for event in reaction_json.get("precedingEvent", [])], # It can be empty hence the default in get, and if its repeated, the event will only be the number, so we build the id ourselves.
         inputs=molecules_of(reaction_json.get("input", []), molecules), # There are rare cases without inputs.
         outputs=molecules_of(reaction_json.get("output", []), molecules), # There are rare cases without outputs.
         catalysts=catalysts,
@@ -182,8 +203,7 @@ def to_molecules(participants: list[dict], reactions: list[Reaction], common: se
                 found[mol_id] = (kind, molecule_name(reference))
 
     # Counts how many reactions a molecule shows up, and also build up the pathways ids every molecule shows up in a set to count the final amount afterwards.
-    step_counts = Counter()
-    pathways = {}
+    step_counts, pathways = Counter(), {}
     for reaction in reactions:
         for mol_id in reaction_molecules(reaction):
             step_counts[mol_id] += 1

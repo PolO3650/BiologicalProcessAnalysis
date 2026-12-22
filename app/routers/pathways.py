@@ -4,7 +4,7 @@ from app.repository import NotFound
 from app.schemas import Pathway, PathwayPage, CategoryList
 from app.routers.common import Repo, Limit, Offset, StId, not_found
 
-# A second router added for categories at it is related to the pathways but it isn't nested in them, and the first gone got adapted for pathways.
+# A second router added for categories as it is related to the pathways but it isn't nested in them, and the first one got adapted for pathways.
 router = APIRouter(prefix="/pathways", tags=["pathways"])
 categories_router = APIRouter(prefix="/categories", tags=["pathways"])
 

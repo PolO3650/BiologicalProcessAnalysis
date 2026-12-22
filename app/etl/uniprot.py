@@ -86,7 +86,7 @@ def to_protein(protein_entry: dict) -> ProteinInfo:
 
     # Builds the protein complement object using the information calculated previously or doing new calculations here.
     return ProteinInfo(
-        uniprot_id=protein_entry["primaryAccession"],  # current id.
+        protein_id=protein_entry["primaryAccession"],  # current id.
         full_name=full_name_of(protein_entry),
         gene_id=ensembl_gene_of(protein_entry),
         function=functions, 

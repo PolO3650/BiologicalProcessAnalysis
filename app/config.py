@@ -34,7 +34,7 @@ class Catalog(BaseModel):
 
     # Fetches the category of a given pathway, with error management (which shouldn't trigger in any etl run).
     def category_of(self, st_id: str) -> str:
-        """OBtains the category the given pathway belongs to."""
+        """Obtains the category the given pathway belongs to."""
         for category, ids in self.categories.items():
             if st_id in ids:
                 return category
