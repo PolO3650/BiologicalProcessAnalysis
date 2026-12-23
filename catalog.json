@@ -1,6 +1,55 @@
 {
-  "categories": {
-    "Energy metabolism": ["R-HSA-70171", "R-HSA-70263", "R-HSA-71403"]
+  "_names": {
+    "R-HSA-70171": "Glycolysis",
+    "R-HSA-70263": "Gluconeogenesis",
+    "R-HSA-71336": "Pentose phosphate pathway",
+    "R-HSA-3322077": "Glycogen synthesis",
+    "R-HSA-70221": "Glycogen breakdown",
+    "R-HSA-71403": "Citric acid cycle (Krebs)",
+    "R-HSA-611105": "Respiratory electron transport",
+    "R-HSA-163210": "Formation of ATP by chemiosmotic coupling",
+    "R-HSA-77289": "Mitochondrial fatty acid beta-oxidation",
+    "R-HSA-74182": "Ketone body metabolism",
+    "R-HSA-70635": "Urea cycle",
+    "CHEBI:15378": "H+",
+    "CHEBI:43474": "phosphate",
+    "CHEBI:33019": "diphosphate",
+    "CHEBI:15377": "water",
+    "CHEBI:16526": "CO2",
+    "CHEBI:18420": "Mg2+",
+    "CHEBI:29035": "Mn2+",
+    "CHEBI:30616": "ATP",
+    "CHEBI:456216": "ADP",
+    "CHEBI:456215": "AMP",
+    "CHEBI:58223": "UDP",
+    "CHEBI:57540": "NAD+",
+    "CHEBI:57945": "NADH",
+    "CHEBI:58349": "NADP+",
+    "CHEBI:57783": "NADPH",
+    "CHEBI:57692": "FAD",
+    "CHEBI:58307": "FADH2",
+    "CHEBI:58210": "FMN",
+    "CHEBI:57287": "coenzyme A",
+    "CHEBI:58937": "thiamine diphosphate",
+    "CHEBI:26355": "heme b",
+    "CHEBI:61717": "heme c",
+    "CHEBI:49601": "iron-sulfur cluster (Fe2S2)",
+    "CHEBI:64606": "iron-sulfur cluster (Fe3S4)",
+    "CHEBI:64607": "iron-sulfur cluster (Fe4S4)",
+    "CHEBI:62237": "cardiolipin",
+    "CHEBI:57613": "phosphatidylethanolamine"
   },
-  "common_molecules": []
+  "categories": {
+    "Carbohydrate metabolism": ["R-HSA-70171", "R-HSA-70263", "R-HSA-71336", "R-HSA-3322077", "R-HSA-70221"],
+    "Energy production": ["R-HSA-71403", "R-HSA-611105", "R-HSA-163210"],
+    "Lipid metabolism": ["R-HSA-77289", "R-HSA-74182"],
+    "Amino acid metabolism": ["R-HSA-70635"]
+  },
+  "common_molecules": [
+    "CHEBI:15378", "CHEBI:43474", "CHEBI:33019", "CHEBI:15377", "CHEBI:16526", "CHEBI:18420", "CHEBI:29035",
+    "CHEBI:30616", "CHEBI:456216", "CHEBI:456215", "CHEBI:58223",
+    "CHEBI:57540", "CHEBI:57945", "CHEBI:58349", "CHEBI:57783", "CHEBI:57692", "CHEBI:58307", "CHEBI:58210",
+    "CHEBI:57287", "CHEBI:58937", "CHEBI:26355", "CHEBI:61717",
+    "CHEBI:49601", "CHEBI:64606", "CHEBI:64607", "CHEBI:62237", "CHEBI:57613"
+  ]
 }

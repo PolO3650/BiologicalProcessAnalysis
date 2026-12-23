@@ -1,4 +1,5 @@
 """ETL for the BiologicalProcessAnalysis API: extract, transform, load, starter of the flow, relies on the methods of the other classes to work. Every remote call has a timeout. Transient failures are retried with exponential backoff (unless retry after is provided), errors that a retry cannot fix are raised at once."""
+from asyncio import sleep
 from logging import getLogger
 from httpx import HTTPStatusError, AsyncClient
 from app.config import Settings, get_catalog
@@ -215,3 +216,15 @@ async def run_etl(source: str, run_id: str, repo: MongoRepository,
         status = "failed"
     await repo.finish_run(run_id, status, release, errors, **counts)
     logger.info("ETL run %s finished: %s, %s, %d errors (%s)", run_id, status, counts, len(errors), source)
+
+# Runs the ETLs of all the sources periodically (the ones without changes and consistent previous results are skipped), and it only ends when the app closes.
+async def schedule_runs(repo: MongoRepository, http: AsyncClient, settings: Settings) -> None:
+    """Runs every source in order, and waits for the interval defined in the settings before doing it again."""
+    while True:
+        for source in SOURCES: # In order (dependencies matter, each one uses the data of the previous one).
+            try:
+                run = await repo.create_run(source, force=False)
+                await run_etl(source, run.run_id, repo, http, settings, force=False)
+            except Exception: # Error handling code: we log what happened and try again in the next round, skipping the source for now.
+                logger.exception("scheduled run could not be completed (%s)", source)
+        await sleep(settings.etl_interval_minutes * 60) # We wait a day before running it again by default.

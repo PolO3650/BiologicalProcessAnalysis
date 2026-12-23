@@ -21,28 +21,28 @@ def parse_id_list(text: str) -> list[str]:
 async def reactome_release(http: AsyncClient, settings: Settings) -> str:
     """Obtains the current Reactome release (plain string, version number)."""
     url = f"{settings.processes_url}/data/database/version"
-    response = await fetch(http, settings, url, settings.default_request_pause_s)
+    response = await fetch(http, settings, url, settings.reactome_request_pause_s)
     return response.text.strip() # We remove a possible new line ("\n").
 
 # Fetches the data (dict) of a given pathway or reaction (their ids have the same structure).
 async def reactome_entry(http: AsyncClient, settings: Settings, st_id: str) -> dict:
     """Obtains the data of a pathway or a reaction in dictionary form."""
     url = f"{settings.processes_url}/data/query/enhanced/{st_id}"
-    response = await fetch(http, settings, url, settings.default_request_pause_s)
+    response = await fetch(http, settings, url, settings.reactome_request_pause_s)
     return response.json()
 
 # Fetches the data (list) of all the reactions (ids) of a given pathway, using an auxiliary method for list transformation.
 async def reactome_reaction_ids(http: AsyncClient, settings: Settings, pathway_id: str) -> list[str]:
     """Obtains the IDs of every pathway's reaction inside a pathway (sub-pathways included, which will be simplified later), in list form."""
     url = f"{settings.processes_url}/data/pathway/{pathway_id}/containedEvents/stId" # This endpoint already provides the reactions of the subpathways found as pathways steps, simplifying the code later on.
-    response = await fetch(http, settings, url, settings.default_request_pause_s)
+    response = await fetch(http, settings, url, settings.reactome_request_pause_s)
     return parse_id_list(response.text)
 
 # Fetches the data (list) of all the reactions' participants through their reaction id. 
 async def reactome_reaction_participants(http: AsyncClient, settings: Settings, reaction_id: str) -> list[dict]:
     """Obtains every participant of a reaction using the reaction's id, identified with its reference IDs (UniProt or ChEBI)."""
     url = f"{settings.processes_url}/data/participants/{reaction_id}"
-    response = await fetch(http, settings, url, settings.default_request_pause_s)
+    response = await fetch(http, settings, url, settings.reactome_request_pause_s)
     return response.json()
 
 # Functions that work with the extracted data and change it into a suitable format (transform).
@@ -67,7 +67,8 @@ def to_molecule_id(participant_reference: dict) -> str | None:
 # Auxiliary method that obtains the list of real ids from the input or output lists using the molecules dictionary obtained earlier in the reactions method avoiding repeats with dict and list castings (maintaining the original order).
 def molecules_of(items: list, molecules: dict[int, list[str]]) -> list[str]:
     """Obtains the list of the real molecule ids from the list of inputs or outputs from reactions without repeats (molecules showing more than once in the reaction equation make the molecule repeat itself here)."""
-    ids = [mol_id for item in items for mol_id in molecules[db_id(item)]]
+    # Entities that aren't proteins or small molecules (ChEBI), OtherEntity in reactome, dont show up in the participants, so they're skipped thanks to the default value instead of crashing.
+    ids = [mol_id for item in items for mol_id in molecules.get(db_id(item), [])]
     return list(dict.fromkeys(ids))
 
 # Auxiliary method that extracts the version of the pathway/reaction from the field combining the id and the release, separated by a single dot.
@@ -169,9 +170,9 @@ def to_reaction(reaction_json: dict, participants: list[dict], pathway_ids: list
             continue
         # Obtains the id and the body of the enzyme involved (it could be whole or just the id here) and complements it with the molecule data from the previous step.
         participant_id = db_id(activity["physicalEntity"])
-        enzyme = entities[participant_id]
-        # Makes sure the enzyme is of one the types accepted and that it has components registered, creating the catalyst group afterwards.
-        if enzyme["schemaClass"] in CATALYST_KINDS and molecules[participant_id]:
+        enzyme = entities.get(participant_id)
+        # Makes sure the enzyme is of one the types accepted and that it has components registered, creating the catalyst group afterwards, skipping unexpected fields that aren't in participants.
+        if enzyme and enzyme["schemaClass"] in CATALYST_KINDS and molecules[participant_id]:
             catalysts.append(CatalystGroup(name=enzyme["displayName"], kind=
                 CATALYST_KINDS[enzyme["schemaClass"]], members=molecules[participant_id]))
 

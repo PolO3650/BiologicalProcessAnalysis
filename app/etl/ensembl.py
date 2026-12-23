@@ -5,7 +5,7 @@ from app.etl.sources import fetch
 from typing import get_args
 from app.schemas import ChromosomeKind, Gene, Paralogue
 
-# Ensembl's endpoints only provide JSON responses if asked (except with the version, it has been tested).
+# Ensembl's endpoints only provide JSON responses if asked (except with the version, where it is supposed to be default but used just in case).
 JSON_HEADER = {"Accept": "application/json"}
 
 # The set of accepted chromosomes defined by the chromosome type from schema.py, built with the help of the get args function.
@@ -15,7 +15,7 @@ CHROMOSOMES = set(get_args(ChromosomeKind))
 async def ensembl_release(http: AsyncClient, settings: Settings) -> str:
     """Obtains the current Ensembl release (number inside a json message that gets extracted and casted)."""
     url = f"{settings.genes_url}/info/data"
-    response = await fetch(http, settings, url, settings.ensembl_request_pause_s)
+    response = await fetch(http, settings, url, settings.ensembl_request_pause_s, headers=JSON_HEADER)
     return str(response.json()["releases"][0])
 
 # Fetches the data (dict) of a given set of genes through their ids using a post request.
@@ -62,4 +62,5 @@ def to_gene(gene_data: dict, proteins: list[str], paralogues: list[Paralogue]) -
         chromosome=chromosome if chromosome in CHROMOSOMES else None, # We only accept chromosomes from the constant list upwards.
         length=gene_data["end"] - gene_data["start"] + 1, # Length of the gene in nucleotides (+1 as it takes both ends into account).
         proteins=proteins, # Received as a parameter, calculated somewhere else.
-        paralogues=paralogues)
+        paralogues=paralogues,
+        start=gene_data["start"]) # Gene's position in the chromosome, used to draw where the gene is.

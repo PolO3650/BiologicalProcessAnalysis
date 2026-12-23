@@ -1,3 +1,5 @@
 fastapi[standard]>=0.165
 pymongo>=4.20
+pyjwt>=2.15
+pwdlib[argon2]>=0.4
 pytest>=9

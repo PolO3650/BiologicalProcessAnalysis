@@ -1,10 +1,14 @@
 """Application lifespan: one MongoDB client and one HTTP client for the whole process."""
+from asyncio import create_task
 from logging import basicConfig
 from contextlib import asynccontextmanager
 from httpx import AsyncClient
 from fastapi import FastAPI
 from pymongo import AsyncMongoClient
 from app.config import get_settings, get_catalog
+from app.etl.etl import schedule_runs
+from app.repository import AlreadyExists, MongoRepository
+from app.security import hash_password
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -30,15 +34,34 @@ async def lifespan(app: FastAPI):
     await db.molecules.create_index("name")
     await db.molecules.create_index([("kind", 1), ("name", 1)])
 
-    # Genes indexes: unique id index, indexes to speed up the sorting by symbol and the filter by specific chromosomes.
+    # Genes indexes: unique id index, indexes to speed up the sorting by symbol and the filter by specific chromosomes (also the run ones at the end).
     await db.genes.create_index("gene_id", unique=True)
     await db.genes.create_index("symbol")
     await db.genes.create_index("chromosome")
-
     await db.etl_runs.create_index("run_id", unique=True)
     await db.etl_runs.create_index([("source", 1), ("started_at", -1)])
+
+     # User and token indexes: MongoDB deletes the tokens by itself when they expire (expireAfterSeconds).
+    await db.users.create_index("username", unique=True)
+    await db.refresh_tokens.create_index("jti", unique=True)
+    await db.refresh_tokens.create_index("expires_at", expireAfterSeconds=0)
+    
+    # First administrator: without it nobody could give the admin role to anyone.
+    if settings.admin_username and settings.admin_password:
+        try:
+            await MongoRepository(db).create_user(settings.admin_username, hash_password(settings.admin_password), "admin", "Administrator")
+        except AlreadyExists: # Created in a previous start, we don't need to handle.
+            pass
+
+    # Starts the periodic etl runs in the background (provided they have a valid interval_minutes value, as it will be used to wait between runs of the same source, can be used in testing to avoid the scheduling).
     app.state.db = db
     app.state.http = AsyncClient()
+    scheduler = None
+    if settings.etl_interval_minutes > 0:
+        scheduler = create_task(schedule_runs(MongoRepository(db), app.state.http, settings))
     yield
+
+    # Stops the scheduler if it was running: the app is finishing.
+    if scheduler: scheduler.cancel()
     await app.state.http.aclose()
     await mongo.close()

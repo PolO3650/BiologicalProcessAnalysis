@@ -15,10 +15,17 @@ class Settings(BaseSettings):
     source_timeout_s: float = 20.0 # common value for all sources, quadrupled because of ensembl and the post message.
     source_max_attempts: int = 4 # common value for all sources.
     source_backoff_s: float = 0.5 # common value for all sources.
-    ensembl_request_pause_s: float = 0.08 # required by ensembl to not surpass the rate of 15 calls per second.
-    default_request_pause_s: float = 0.01 # pause value to use for the other APIs to avoid overwhelming them with requests.
+    ensembl_request_pause_s: float = 0.1 # required by ensembl to not surpass the rate of 15 calls per second.
+    reactome_request_pause_s: float = 0.3 # required by reactiome to use to avoid overwhelming it with requests despite no clearly defined limit, a message with 429 (too many requests) was observed with lower pause rates, so the pause between requests was increased).
+    uniprot_request_pause_s: float = 0.7 # required by uniprot to use to avoid overwhelming it with requests (despite no clearly defined limit, a message with 429 (too many requests) was observed with lower pause rates, so the pause between requests was increased).
     catalog_file: str = "catalog.json" # file with the common molecules and the category classification.
     etl_interval_minutes: int = 24 * 60 # minutes of a day, as the etl runs need to be done daily.
+    jwt_secret: str # no default: the app must not start without it.
+    access_token_minutes: int = 15
+    refresh_token_days: int = 7
+    admin_username: str | None = None
+    admin_password: str | None = None
+    cors_origins: list[str] = [] # e.g. ["http://localhost:5173"].
     log_level: str = "INFO"
 
 # Auxiliary class used to store the data from the json catalog, with the pathways' category classification info and the common molecules.

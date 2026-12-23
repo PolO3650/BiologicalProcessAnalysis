@@ -1,10 +1,11 @@
 """Storage layer on MongoDB with asynchronous methods."""
-import uuid
+from uuid import uuid4
 from datetime import datetime, timezone
 from fastapi import Request
-from pymongo import UpdateOne
+from pymongo import ReturnDocument, UpdateOne
+from pymongo.errors import DuplicateKeyError
 from pymongo.asynchronous.database import AsyncDatabase, AsyncCollection
-from app.schemas import Pathway, ProteinInfo, Reaction, Molecule, Gene, EtlRun, SourceHealth
+from app.schemas import EnzymeCoverage, HubOrder, Pathway, ProteinInfo, Reaction, Molecule, Gene, EtlRun, SourceHealth, User
 
 NO_ID = {"_id": 0}
 
@@ -22,6 +23,8 @@ class MongoRepository:
         self.molecules = db.molecules
         self.genes = db.genes
         self.runs = db.etl_runs
+        self.users = db.users
+        self.refresh_tokens = db.refresh_tokens
 
     # Shows the used categories that classify the accepted pathways.
     async def list_categories(self) -> list[str]:
@@ -146,7 +149,7 @@ class MongoRepository:
     
     # Propagating the changes done to the EtlRun class (here force replaces past days).
     async def create_run(self, source: str, force: bool) -> EtlRun:
-        run = EtlRun(run_id=uuid.uuid4().hex, source=source, status="running",
+        run = EtlRun(run_id=uuid4().hex, source=source, status="running",
             force=force, started_at=datetime.now(timezone.utc))
         await self.runs.insert_one(run.model_dump())
         return run
@@ -217,6 +220,95 @@ class MongoRepository:
     async def save_genes(self, genes: list[Gene]) -> dict:
         return await self._upsert(self.genes, "gene_id", # gene_id is the key.
             [gene.model_dump() for gene in genes])
+    
+    # Returns all molecules sorted by steps or pathways (the other breaks the ties), applying filters based on the provided parameters (hub analysis).
+    async def list_hubs(self, limit: int, offset: int, sort_by: HubOrder, kind: str | None,
+        include_common: bool, min_count: int) -> tuple[list[Molecule], int]:
+        # Decides which count to base the first sorting depending on the sort_by parameter, and the first one also decides the minimum value the counts will have (defines the query below, greater than).
+        first, second = ("step_count", "pathway_count") if sort_by == "steps" else ("pathway_count", "step_count")
+        query = {first: {"$gte": min_count}} # The minimum is for the field we sort by ($gte: greater than or equal).
+        # We also allow filtering by only proteins, other molecules or both, and also if we want to include the common molecules or not.
+        if kind is not None: query["kind"] = kind
+        if not include_common: query["is_common"] = False
+        # Lile other list methods, but now sorting by the two counts, and then the name.
+        cursor = (self.molecules.find(query, NO_ID)
+            .sort([(first, -1), (second, -1), ("name", 1)]).skip(offset).limit(limit))
+        items = [Molecule(**doc) async for doc in cursor]
+        return items, await self.molecules.count_documents(query)
+    
+    # Calculates the backup coverage of each enzyme (% of steps with a backup / total steps), and how many had no protein data.
+    async def enzyme_coverage(self, pathway_id: str | None = None) -> tuple[list[EnzymeCoverage], int]:
+        pipeline = [
+            {"$match": await self._reaction_query(pathway_id)}, # Checks if the pathway provided exists (if it's not None) and builds the query with it.
+            {"$unwind": "$catalysts"}, # Flattens the catalyst list of every reaction (each catalyst group still has all the reaction information.
+            {"$unwind": "$catalysts.members"}, # Flattens the catalyst group if it contains more than one enzyme, and each one still has all the reaction information.
+            {"$match": {"catalysts.members": {"$not": {"$regex": "^CHEBI:"}}}}, # Only proteins are accepted, as some complexes include small molecules.
+            {"$group": {"_id": {"enzyme": "$catalysts.members", "reaction": "$st_id"}, # Merges entries of enzymes that are repeated in the same reaction (deals with a hypothetical rare case): everyone's has backup is the same so we pick the first one.
+                "has_backup": {"$first": "$has_backup"}}},
+            {"$group": {"_id": "$_id.enzyme", "steps": {"$sum": 1}, # Combines the data of the same enzime (which can be present in different reactions), counting each appearence it makes and the ones where it has backup (bool to int conversion).
+                "covered_steps": {"$sum": {"$cond": ["$has_backup", 1, 0]}}}},
+            {"$lookup": {"from": "molecules", "localField": "_id", 
+                "foreignField": "mol_id", "as": "molecule"}}, # Joins the enzim data with the protein data to find the disease information, to get the disease count in the protein related info field. 
+            {"$unwind": "$molecule"}] # Join is built for one to many relations, so it returns a list with each molecule for every pairing, and we don't want it, so we flatten to extract the single value.
+        # Applies the pipeline to every reaction, counts when the enzyme doesn't have protein info (returned below), counts the diseases related and calculates the coverage's fraction of one by dividing the steps with backup by the total of steps. 
+        enzymes, without_data = [], 0
+        async for row in await self.reactions.aggregate(pipeline):
+            protein = row["molecule"].get("protein")
+            if protein is None: # Without UniProt data we don't know if it's linked to diseases.
+                without_data += 1
+                continue
+            enzymes.append(EnzymeCoverage(coverage=row["covered_steps"] / row["steps"],
+                disease_count=len(protein["diseases"])))
+        return enzymes, without_data
+    
+    # User and token methods.
+    async def create_user(self, username: str, password_hash: str, role: str, display_name: str = "") -> User:
+        doc = {"username": username, "password_hash": password_hash, "role": role, "display_name": display_name,
+            "created_at": datetime.now(timezone.utc), "deleted_at": None} # Added deleted at for graceful deletion (the username stays, it's just unusable after the deletion date by default).
+        try:
+            await self.users.insert_one(doc)
+        except DuplicateKeyError: # The unique index rejects a repeated username.
+            raise AlreadyExists(username) from None
+        return User(**doc)
+    
+    async def get_user_record(self, username: str) -> dict | None:
+        """The stored document, including the password hash: only for authentication."""
+        return await self.users.find_one({"username": username, "deleted_at": None}, NO_ID)
+    
+    # The server remembers which refresh tokens are still valid.
+    async def store_refresh_token(self, jti: str, username: str, expires_at: datetime) -> None:
+        await self.refresh_tokens.insert_one({"jti": jti, "username": username, "expires_at": expires_at})
+
+    async def consume_refresh_token(self, jti: str) -> bool:
+        """Deletes the token and says if it was there: each refresh token works only once."""
+        return await self.refresh_tokens.find_one_and_delete({"jti": jti}) is not None
+    
+    # Fetches all active users (deleted_at None, we use graceful deletion), if a role is specified it's added to the query. The results are sorted by username, and the corresponding chunk based on offset and limit is extracted and returned along the total number of users.
+    async def list_users(self, limit: int, offset: int, role: str | None = None) -> tuple[list[User], int]:
+        query = {"deleted_at": None} # Graceful deletion: the active users will have it to None.
+        if role is not None: query["role"] = role # We can fetch only normal users or admins.
+        cursor = self.users.find(query, NO_ID).sort("username").skip(offset).limit(limit)
+        items = [User(**doc) async for doc in cursor]
+        return items, await self.users.count_documents(query)
+
+    # Updates the provided user's data (found through its username, only active users), applying the changes (we don't need the id, we don't project for it) and obtaining the document after modificating it, returning it only if was found.
+    async def update_user(self, username: str, changes: dict) -> User:
+        doc = await self.users.find_one_and_update({"username": username, "deleted_at": None},
+            {"$set": changes}, projection=NO_ID, return_document=ReturnDocument.AFTER) # Returns it already changed.
+        if doc is None: raise NotFound(username) # The user wasn't found. 
+        return User(**doc)
+
+    # Deletes the user gracefully (it is still in the database so no one can pick their name), putting the current date to the deleted_at field after filtering to find the complete data of the passed user, detecting that the user hasn't been found through matched count.
+    async def delete_user(self, username: str) -> None:
+        """Graceful delete: the user dadta stays, marked with the deletion date."""
+        result = await self.users.update_one({"username": username, "deleted_at": None},
+            {"$set": {"deleted_at": datetime.now(timezone.utc)}})
+        if result.matched_count == 0: raise NotFound(username)
+
+    # Used after changing passwords or deleting users to deal with accounts opened in multiple devices for changes that affect all of them (deletes all of their refresh tokens, not only one). 
+    async def revoke_refresh_tokens(self, username: str) -> None:
+        """Closes all the sessions of a user."""
+        await self.refresh_tokens.delete_many({"username": username})
 
 def get_repository(request: Request) -> MongoRepository:
     """FastAPI dependency: a repository bound to the database opened at start-up."""

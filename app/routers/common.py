@@ -9,6 +9,8 @@ Repo = Annotated[MongoRepository, Depends(get_repository)]
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0)]
 StId = Annotated[str, Path(pattern=REACTOME_ID_PATTERN)]
+# Minimum amount of steps to consider for the hub ranking.
+MinCount = Annotated[int, Query(ge=1, description="Minimum number of steps or pathways, depending on sort_by")]
 
 # Message adapted for the different entities' Not Found errors, and signature adapted for different messages, used as a common method for all the models.
 def not_found(element: str) -> HTTPException:

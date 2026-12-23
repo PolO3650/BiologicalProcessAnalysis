@@ -2,13 +2,14 @@
 from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, Field, computed_field
 
-# Human reactome entries' identifier (pathways and reactions), genes and molecules' ids (proteins or others), and link to export pathways and reactions' drawings.
+# Human reactome entries' identifier (pathways and reactions), genes and molecules' ids (proteins or others), and link to export pathways and reactions' drawings, but also the link used to show molecules' images.
 REACTOME_ID_PATTERN = r"^R-HSA-\d+$"
 MOLECULE_ID_PATTERN = r"^(CHEBI:\d+|[A-Z0-9]{6,10}(-\d+)?)$"
 ENSEMBL_GENE_PATTERN = r"^ENSG\d{11}$"
 REACTOME_EXPORTER = "https://reactome.org/ContentService/exporter"
+CHEBI_COMPOUND = "https://www.ebi.ac.uk/chebi/backend/api/public/compound"
 
-# Type declarations: id of reactome entries, molecules and genes, rule to pick the first shown reaction and type of enzymes and molecules, as well as the chromosome possibilities.
+# Type declarations: id of reactome entries, molecules and genes, rule to pick the first shown reaction and type of enzymes and molecules, as well as the chromosome possibilities, the sorting options for the hub analysis and the node types for the connection analysis.
 ReactomeId = Annotated[str, Field(pattern=REACTOME_ID_PATTERN, examples=["R-HSA-70171"])]
 MoleculeId = Annotated[str, Field(pattern=MOLECULE_ID_PATTERN, examples=["P19367"])]
 GeneId = Annotated[str, Field(pattern=ENSEMBL_GENE_PATTERN, examples=["ENSG00000156515"])]
@@ -17,12 +18,16 @@ CatalystKind = Literal["protein", "set", "complex"]
 MoleculeKind = Literal["protein", "small_molecule"]
 ChromosomeKind = Literal["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", 
     "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "X", "Y", "MT"]
+HubOrder = Literal["pathways", "steps"]
+EntityKind = Literal["pathway", "reaction", "protein", "small_molecule", "gene"]
 RunStatus = Literal["running", "succeeded", "partial", "skipped", "failed"] # skipped added when the run is not done due to the lack of data changes.
+USERNAME_PATTERN = r"^[a-z0-9_]{3,30}$"
+Role = Literal["user", "admin"]
 
 # Main class used as a wrapper for the list of pathways' type classification.
 class CategoryList(BaseModel):
     """The categories of the stored pathways, in alphabetical order."""
-    items: list[str] = Field(min_length=1, examples=[["Energy metabolism", "Genetic information"]])
+    items: list[str] = Field(examples=[["Energy metabolism", "Genetic information"]])
 
 # Auxiliary class for pathways and reactions.
 class PaperCount(BaseModel):
@@ -78,7 +83,7 @@ class Reaction(BaseModel):
     outputs: list[MoleculeId] = Field(default=[], 
         examples=[["CHEBI:58225", "CHEBI:456216", "CHEBI:15378"]])
     catalysts: list[CatalystGroup] = Field(default=[], 
-        description="Empty when the step needs no enzyme")
+        description="Empty when the step needs no enzyme or it is unknown")
     has_backup: bool = Field(default=False,
             description="True if one of its catalysts is a set with more than one member")
     compartments: list[str] = Field(default=[], examples=[["cytosol"]])
@@ -122,8 +127,16 @@ class Molecule(BaseModel):
     pathway_count: int = Field(default=0, ge=0, description="Number of stored pathways it takes part in")
     protein: ProteinInfo | None = Field(default=None, description="Extra protein data, which is null for small molecules")
 
+    @computed_field(description="Link to the drawing of the molecule's structure (null for proteins as they have their own 3D structure page)")
+    @property
+    def structure_image_url(self) -> str | None:
+        if self.kind == "protein":
+            return None
+        return f"{CHEBI_COMPOUND}/{self.mol_id.split(':')[1]}/structure/?width=300&height=300" # Adds that code that goes after ChEBI.
+
 # Auxiliary class related to the related genes (evolved from the same gene).
 class Paralogue(BaseModel):
+    """A human gene that resembles another."""
     gene_id: GeneId
     symbol: str | None = Field(default=None, examples=["HK2"])
     identity: float = Field(ge=0, le=100,
@@ -141,6 +154,12 @@ class Gene(BaseModel):
     length: int = Field(ge=1, examples=[133514], description="Size of the gene in nucleotides")
     proteins: list[MoleculeId] = Field(default=[], description="Stored proteins encoded by this gene")
     paralogues: list[Paralogue] = Field(default=[], description="Related genes in the human genome")
+    start: int = Field(ge=1, description="Position of the chromosome where the gene starts, used for the UI drawing")
+
+    @computed_field(description="Link to the gene's page in ensembl")
+    @property
+    def gene_page_url(self) -> str:
+        return f"https://www.ensembl.org/Homo_sapiens/Gene/Summary?g={self.gene_id}"
  
 class EtlRun(BaseModel):
     """One execution of an ETL. Stored in the database: it is also the log of the run."""
@@ -172,6 +191,103 @@ class Health(BaseModel):
     database: Literal["ok", "unavailable"]
     sources: dict[str, SourceHealth]
 
+# Classes needed for analysis.
+# Auxiliary class for the hub analysis: a molecule with only the data the ranking needs.
+class Hub(BaseModel):
+    """A molecule with its id, name, and number of steps and pathways it participates in."""
+    mol_id: MoleculeId
+    kind: MoleculeKind
+    name: str
+    step_count: int = Field(description="Stored steps it takes part in: how much it's used")
+    pathway_count: int = Field(description="Different pathways it takes part in: how many processes it connects")
+
+# Auxiliary class for the backup analysis containing the data what we need to know about each enzyme.
+class EnzymeCoverage(BaseModel):
+    """An enzyme's coverage fraction of one and the number of diseases it's linked to."""
+    coverage: float = Field(description="Fraction of one of its steps that other enzymes could also do")
+    disease_count: int
+
+# Auxiliary class for the backup analysis: a group of enzymes with a similar coverage.
+class CoverageGroup(BaseModel):
+    """A group of enzymes with a similar backup coverage."""
+    min_coverage: float
+    max_coverage: float # The two combined define a percentage range.
+    enzymes: int # Amount of enzimes per group.
+    disease_percentage: float | None = Field(description="Percentage of enzymes linked to at least one disease") # None accounts for empty groups.
+    average_diseases: float | None = Field(description="Average diseases per enzyme") # None accounts for empty groups.
+
+# Main class for the backup analysis containing all groups, the amount of values without protein data and the source status.
+class BackupAnalysis(BaseModel):
+    """A collection of results for the backup analysis."""
+    groups: list[CoverageGroup]
+    without_data: int = Field(description="Number of enzymes left out due to the lack of protein data")
+    sources: dict[str, SourceHealth] = Field(description="State and age of the data used") # Information about the source this was extracted from (release, last changed and last run status are the ones we want), we reuse an existing class instead of making a new one.
+
+# Main class for the research timeline analysis, with the element's name, the source status and the paper data.
+class PaperEvolution(BaseModel):
+    """Papers per year about a pathway, a reaction or a protein."""
+    name: str
+    items: list[PaperCount] = Field(description="Years with papers and the amount for each one, in order")
+    sources: dict[str, SourceHealth] = Field(description="State and age of the data used") # Information about the source this was extracted from (release, last changed and last run status are the ones we want), we reuse an existing class instead of making a new one.
+
+# Auxiliary class for the backup genes analysis: the protein linked to diseases (id, name and disease amount), the gene that could replace its own, its percentage of similarity and the conclusion (backup or not) based on the acceptance threshold.
+class BackupGene(BaseModel):
+    """A protein linked to diseases with the gene most similar to its own."""
+    protein_id: MoleculeId
+    name: str
+    gene_id: GeneId
+    disease_count: int
+    most_similar: Paralogue | None = Field(description="The most similar related gene, null if it has none")
+    possible_backup: bool = Field(description="True if it's similar enough (based on a threshold).")
+
+# Auxiliary class for the connection finder analysis: one entity of the found path.
+class ConnectionStep(BaseModel):
+    """An element of the connection path between the two elements provided."""
+    kind: EntityKind # Type of node (pathway, reaction, ...).
+    entity_id: str
+    name: str
+    relation: str | None = Field(description="How the previous entity is related to this one (null for the first one)")
+
+# Main class for the connection finder analysis, representing the whole found path.
+class Connection(BaseModel):
+    """The shortest path between two entities."""
+    found: bool
+    cutoff: bool = Field(description="True if the depth limit was reached (there could be a longer path)")
+    steps: list[ConnectionStep]
+    sources: dict[str, SourceHealth] = Field(description="State and age of the data used") # Information about the source this was extracted from (release, last changed and last run status are the ones we want), we reuse an existing class instead of making a new one.
+
+# Classes needed for the users and their tokens.
+class UserCreate(BaseModel):
+    """What a person sends to register."""
+    username: str = Field(pattern=USERNAME_PATTERN, examples=["alice"])
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(default="", max_length=60, examples=["Alice Smith"]) # Display name added to have more things to modify.
+
+class User(BaseModel):
+    """What the API says about a user. The password hash never leaves the server."""
+    username: str
+    role: Role
+    display_name: str = "" # Display name added to have more things to modify.
+    created_at: AwareDatetime
+
+class RoleUpdate(BaseModel):
+    role: Role
+
+class TokenPair(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int = Field(description="Seconds until the access token expires")
+    role: Role
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+class UserUpdate(BaseModel): # Used for user data changes (updates), without role to avoid users making themselves admins.
+    """Changes to a profile: only the fields sent are changed."""
+    display_name: str | None = Field(default=None, max_length=60)
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+
 # Page versions of the previous classes.
 class PathwayPage(BaseModel):
     items: list[Pathway]
@@ -199,6 +315,27 @@ class GenePage(BaseModel):
 
 class EtlRunPage(BaseModel):
     items: list[EtlRun]
+    total: int
+    limit: int
+    offset: int
+
+class HubPage(BaseModel):
+    items: list[Hub]
+    total: int
+    limit: int
+    offset: int
+    sources: dict[str, SourceHealth] = Field(description="State and age of the data used") # Information about the source this was extracted from (release, last changed and last run status are the ones we want), we reuse an existing class instead of making a new one.
+
+class BackupGenePage(BaseModel):
+    items: list[BackupGene]
+    total: int
+    limit: int
+    offset: int
+    without_data: int = Field(description="Amount of proteins left out because their protein or gene data is missing")
+    sources: dict[str, SourceHealth] = Field(description="State and age of the data used") # Information about the source this was extracted from (release, last changed and last run status are the ones we want), we reuse an existing class instead of making a new one.
+
+class UserPage(BaseModel):
+    items: list[User]
     total: int
     limit: int
     offset: int

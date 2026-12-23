@@ -33,7 +33,7 @@ async def fetch(http: AsyncClient, settings: Settings, url: str, pause_s: float,
                     response.raise_for_status()
                     return response
                 reason = f"HTTP {response.status_code}"
-                # Ensembl provides a retry after value to use instead of the delay.
+                # Ensembl is documented to provide a retry after value to use instead of the delay, and it seems that the other APIs can do so too, so we use that if given.
                 retry_after = response.headers.get("Retry-After")
                 if retry_after is not None:
                     wait = float(retry_after)

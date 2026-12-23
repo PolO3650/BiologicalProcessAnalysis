@@ -12,7 +12,7 @@ async def uniprot_release(http: AsyncClient, settings: Settings) -> str:
     url = f"{settings.proteins_url}/uniprotkb/search"
     # The version can only be extracted from a response header, so we fetch the least amount of possible data from a specific protein (constant).
     params = {"query": "accession:P19367", "fields": "accession", "size": 1}
-    response = await fetch(http, settings, url, settings.default_request_pause_s, params=params)
+    response = await fetch(http, settings, url, settings.uniprot_request_pause_s, params=params)
     # Extracts the version from the header and removes any possible new line ("\n").
     return response.headers.get("X-UniProt-Release").strip()
 
@@ -21,7 +21,7 @@ async def uniprot_entry(http: AsyncClient, settings: Settings, prot_id: str) -> 
     """Obtains the data of a specific protein."""
     url = f"{settings.proteins_url}/uniprotkb/{prot_id}.json"
     # Follow redirection is used to avoid problems if there was any inconsistency between reactome and uniprot.
-    response = await fetch(http, settings, url, settings.default_request_pause_s, follow_redirects=True)
+    response = await fetch(http, settings, url, settings.uniprot_request_pause_s, follow_redirects=True)
     return response.json()
 
 # Functions that work with the extracted data and change it into a suitable format (transform).
