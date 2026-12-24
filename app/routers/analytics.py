@@ -1,10 +1,10 @@
 from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query
 from app.connections import Graph, find_connection, rebuild_path
+from app.deps import CurrentUser
 from app.repository import MongoRepository, NotFound
 from app.routers.common import Limit, MinCount, Offset, Repo, not_found
-from app.routers.reactions import PathwayFilter
-from app.schemas import MOLECULE_ID_PATTERN, REACTOME_ID_PATTERN, BackupAnalysis, BackupGene, BackupGenePage, Connection, CoverageGroup, EnzymeCoverage, Hub, HubPage, MoleculeKind, HubOrder, PaperEvolution, SourceHealth
+from app.schemas import REACTOME_ID_PATTERN, BackupAnalysis, BackupGene, BackupGenePage, Connection, CoverageGroup, EnzymeCoverage, Hub, HubPage, MoleculeKind, HubOrder, PaperEvolution, PaperKind, SourceHealth
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 # Year format needed for the paper timeline analysis.
@@ -15,7 +15,18 @@ async def sources_status(repo: MongoRepository, sources: list[str]) -> dict[str,
     # Checks the health of the provided sources and builds a dictionary with all the entries.
     return {source: await repo.source_health(source) for source in sources}
 
-# Splits the enzymes into groups of the same width by coverage and merges all their data into a list of coverage groups.
+# Auxiliary function used by every analysis: looks for the same analysis amongst the saved ones (from any user), and returns its result if the data behind it hasn't changed yet (same versions), adding it to the user's history (None if it has to be calculated).
+async def find_saved(repo: MongoRepository, username: str, kind: str, params: dict, sources: dict[str, SourceHealth]) -> dict | None:
+    result = await repo.get_analysis(kind, params)
+    if result is None: # No one has run this analysis with these parameters yet.
+        return None
+    for name, health in sources.items():
+        if result["sources"][name]["last_changed"] != health.last_changed: # Any of the sources (some use one, other two and one three) has loaded new data.
+            return None
+    await repo.add_to_history(username, kind, params) # We add the user to the user, date dictionary.
+    return {**result, "sources": sources} # Returns the saved result (** turns a dictionary to a series of named parameters), with the current state of their sources, the ones used to calculate it.
+
+# Auxiliar function that splits the enzymes into groups of the same width by coverage and merges all their data into a list of coverage groups.
 def coverage_groups(enzymes: list[EnzymeCoverage], number: int) -> list[CoverageGroup]:
     amounts, with_disease, diseases = [0] * number, [0] * number, [0] * number
     for enzyme in enzymes:
@@ -32,68 +43,86 @@ def coverage_groups(enzymes: list[EnzymeCoverage], number: int) -> list[Coverage
         average_diseases=round(diseases[position] / amounts[position], 2) if amounts[position] else None) # The if condition accounts for empty groups and avoids zero divison.
         for position in range(number)]
 
+# Auxiliary function that builds a query dictionary with the analysis parameters and the state of the sources to see if anyone has run this specific analysis without data changes to reuse the calculations, and returns the result along the source data and query_parameters to reuse it later.
+async def fetch_repeated_analysis(analysis_kind: str, sources: list[str], repo: MongoRepository, user: CurrentUser, **params: dict):
+    """Obtains the saved result of the analysis (None if it has to be calculated), and also the state of its sources and its query parameters to avoid calculating them again."""
+    query_parameters = {name: value for name, value in params.items() if name not in ("limit", "offset")}
+    sources = await sources_status(repo, sources)
+    saved = await find_saved(repo, user.username, analysis_kind, query_parameters, sources)
+    return saved, sources, query_parameters
+
 # Fetches a list of molecules sorted by different criteria, altered, along the molecules that appear in it (filters) according to the query parameters. Outside of the common ones, we first have sort_by, which changes the way the ranking is done (by the amount of reactions or pathways, reactions by default): it only allows these two modes.
 # The others' default values are the most lenient ones (except include_common): kind allows the ranking to be only for proteins, small molecules, or both (default), and we can also include molecules that have at least a certain amount of steps (1 includes everything, the smallest possible value, explaining the annotated type and validation). We can also include the common molecules if we want (but they will hold the highest places in the ranking, so we omit them by default, they're common byproducts or reaction inputs, like water or ATP).
 @router.get("/hubs", response_model=HubPage)
-async def hubs(repo: Repo, limit: Limit = 20, offset: Offset = 0, sort_by: HubOrder = "steps",
+async def hubs(repo: Repo, user: CurrentUser, limit: Limit = 20, offset: Offset = 0, sort_by: HubOrder = "steps",
     kind: MoleculeKind | None = None, include_common: bool = False, min_count: MinCount = 1):
     """Ranks all molecules by the number of steps or pathways they take part in applying the query parameter filters to limit the amount/type of molecules in the ranking."""
-    # Fetches the list of molecules filtered using the parameter criteria, converts everything in the list to the Hub model and builds the paginated item with the correct amount of data.
+    # Fetches the paginated list of molecules filtered using the parameter criteria, and notes down that this user has done thi query before.
     molecules, total = await repo.list_hubs(limit, offset, sort_by, kind, include_common, min_count)
     items = [Hub(mol_id=molecule.mol_id, kind=molecule.kind, name=molecule.name,
         step_count=molecule.step_count, pathway_count=molecule.pathway_count) for molecule in molecules]
-    return HubPage(items=items, total=total, limit=limit, offset=offset,
-        sources=await sources_status(repo, ["reactome"]))
+    await repo.add_to_history(user.username, "hubs", {"sort_by": sort_by, "kind": kind, "include_common": include_common, "min_count": min_count})
+    result = HubPage(items=items, total=total, limit=limit, offset=offset, sources=await sources_status(repo, ["reactome"]))
+    return result
 
 # Compares how related to diseases the absense of enzime backup in reactions is (for all the pathways or a single one), by aggregating all enzimes together with a similar backup ratio in the reactions and seeing how many diseases on average occur in every group, the amount of which is variable (query parameter).
 @router.get("/backups-diseases", response_model=BackupAnalysis)
-async def backups(repo: Repo, pathway_id: Annotated[str | None, Query(pattern=REACTOME_ID_PATTERN)] = None,
+async def backups(repo: Repo, user: CurrentUser, pathway_id: Annotated[str | None, Query(pattern=REACTOME_ID_PATTERN)] = None,
     groups: Annotated[int, Query(ge=2, le=10, description="Number of coverage groups to compare")] = 4):
     """Compares the relation with diseases of the enzymes whose steps have a backup and the ones that work alone (dividing them in different groups according to the coverage %, amount of reactions when they have backup divided by the number of reactions they catalyze)."""
+    # Checks if someone has run the same query beforehand with the same data to avoid calculating it again.
+    params, analysis_kind  = locals(), "backups-diseases"
+    result, sources, params = await fetch_repeated_analysis(analysis_kind, ["reactome", "uniprot"], **params)
+    if result: 
+        return BackupAnalysis(**result)
     try:
-        enzymes, without_data = await repo.enzyme_coverage(pathway_id) # Obtains the data needed for each enzyme 
+        enzymes, without_data = await repo.enzyme_coverage(pathway_id) # Obtains the data needed for each enzyme.
     except NotFound as error:
         raise not_found(str(error)) # This happens if the pathway doesn't exist.
-    return BackupAnalysis(groups=coverage_groups(enzymes, groups), without_data=without_data,
-        sources=await sources_status(repo, ["reactome", "uniprot"])) # Groups the enzymes and obtains the sources' status data.
+    # Stores the result in the database before returning it.
+    result = BackupAnalysis(groups=coverage_groups(enzymes, groups), without_data=without_data, sources=sources) # Groups the enzymes.
+    await repo.save_analysis(user.username, analysis_kind, params, result)
+    return result
 
 # Papers per year about a pathway, a reaction (both from reactome) or a protein (from uniprot): exactly one of them (the years are query parameters that allow to specifiy a year range, if needed).
 @router.get("/papers", response_model=PaperEvolution)
-async def papers(repo: Repo, pathway_id: PathwayFilter = None, reaction_id: Annotated[str | None, Query(pattern=REACTOME_ID_PATTERN)] = None,
-    protein_id: Annotated[str | None, Query(pattern=MOLECULE_ID_PATTERN)] = None, start_year: Year = None, end_year: Year = None):
+async def papers(repo: Repo, user: CurrentUser, kind: PaperKind, element_id: str, start_year: Year = None, end_year: Year = None):
     """Shows how the research about a pathway, a reaction or a protein (exactly one of the 3 has to be chosen) evolved over the years."""
-    # Parameter validation: only one element allowed (exactly one), and object data fetching.
-    if sum(element is not None for element in (pathway_id, reaction_id, protein_id)) != 1:
-        raise HTTPException(422, "Choose exactly one: a pathway, a reaction or a protein")
+    # Parameter validation and object data fetching.
     if start_year and end_year and end_year < start_year:
         raise HTTPException(422, "The ending year in the range has to come after the starting year")
     try:
-        if pathway_id:
-            id_value, source = pathway_id, "reactome"
-            element = await repo.get_pathway(pathway_id)
-        elif reaction_id:
-            id_value, source = reaction_id, "reactome"
-            element = await repo.get_reaction(reaction_id)
+        if kind == "pathway":
+            source, element = "reactome", await repo.get_pathway(element_id)
+        elif kind == "reaction":
+            source, element = "reactome", await repo.get_reaction(element_id)
         else:
-            id_value, source = protein_id, "uniprot"
-            element  = await repo.get_molecule(protein_id)
+            source, element = "uniprot", await repo.get_molecule(element_id)
     except NotFound:
-        raise not_found(f"Element {id_value}")
+        raise not_found(f"Element {element_id} with kind {kind}")
     # Obtains the papers per year, dealing with the missing cases, and extracting the papers only of the years within the range as well as getitng the source health data as in every other analysis.
     if source == "reactome":
         all_papers = element.papers_per_year
     else:
         all_papers = element.protein.papers_per_year if element.protein else [] # Just in case the data is missing.
-    items = [paper for paper in all_papers if (start_year is None 
+    items = [paper for paper in all_papers if (start_year is None
         or paper.year >= start_year) and (end_year is None or paper.year <= end_year)]
+    await repo.add_to_history(user.username, "papers", {"element_id": element_id, "kind": kind, "start_year": start_year, "end_year": end_year})
     return PaperEvolution(name=element.name, items=items, sources=await sources_status(repo, [source]))
 
 # Looks for a paralogue gene that could replace the one of the proteins linked to diseases: their most similar one (it would be the most likely replacement, out of all the possibilities), and replies according to the query parameters provided.
 @router.get("/backup-genes", response_model=BackupGenePage)
-async def backup_genes(repo: Repo, limit: Limit = 20, offset: Offset = 0,
+async def backup_genes(repo: Repo, user: CurrentUser, limit: Limit = 20, offset: Offset = 0,
     min_identity: Annotated[float, Query(ge=50, le=100, description="Minimum similarity to be a possible backup")] = 60):
     """Lists the proteins linked to diseases with the paralogue gene most similar to their own, sorted by the amount of diseases, which could possibly cover for it if it failed."""
-    genes = {gene.gene_id: gene for gene in await repo.all_genes()} # Fetches all genes to avoid doing a database fetch for each protein. 
+    # Checks if someone has run the same query beforehand with the same data, and uses the saved results to obtain the analysis data if there are any.
+    params, analysis_kind  = locals(), "backup-genes" 
+    result, sources, params = await fetch_repeated_analysis(analysis_kind, ["uniprot", "ensembl"], **params)
+    if result: 
+        return BackupGenePage(items=result["items"][offset:offset + limit], total=result["total"], 
+            limit=limit, offset=offset, without_data=result["without_data"], sources=result["sources"])
+    # Fetches all genes to avoid doing a database fetch for each protein. 
+    genes = {gene.gene_id: gene for gene in await repo.all_genes()}
     items, without_data = [], 0
     # Iterates through all the proteins, counts the number of uncomplete entries and finds the paralogues of the proteins with diseases, building the backup gene data model in each case with the backup result according to the query parameter.
     for molecule in await repo.all_molecules(kind="protein"):
@@ -109,14 +138,22 @@ async def backup_genes(repo: Repo, limit: Limit = 20, offset: Offset = 0,
             disease_count=len(protein.diseases), most_similar=most_similar,
             possible_backup=most_similar is not None and most_similar.identity >= min_identity)) # It can be used as backup if it has one paralogue with similarity over the boundary.
     items.sort(key=lambda item: (-item.disease_count, item.name))
+    result = BackupGenePage(items=items, total=len(items), limit=None, offset=None,
+        without_data=without_data, sources=sources)
+    await repo.save_analysis(user.username, analysis_kind, params, result)
     return BackupGenePage(items=items[offset:offset + limit], total=len(items), limit=limit, offset=offset,
-        without_data=without_data, sources=await sources_status(repo, ["uniprot", "ensembl"]))
+        without_data=without_data, sources=sources)
 
 # Looks for the shortest path between two entities of any type.
 @router.get("/connection", response_model=Connection)
-async def connection(repo: Repo, start: str, goal: str, max_depth: Annotated[int, 
+async def connection(repo: Repo, user: CurrentUser, start: str, goal: str, max_depth: Annotated[int, 
     Query(ge=1, le=20, description="Maximum number of steps of the path")] = 10, include_common: bool = False):
     """Finds how two entities (pathways, reactions, proteins, small molecules or genes) are connected by the shortest path excluding the common molecules by default to get significative results."""
+    # Checks if someone has run the same query beforehand with the same data to avoid calculating it again.
+    params, analysis_kind  = locals(), "connection"
+    result, sources, params = await fetch_repeated_analysis(analysis_kind, ["reactome", "uniprot", "ensembl"], **params)
+    if result: 
+        return Connection(**result)
     # Initializes the graph with the whole database model's data and makes sure that both ends exist in the database before running the BFS algorithm, obtaining the whole sequence from its output.
     graph = Graph(await repo.all_pathways(), await repo.all_reactions(),
         await repo.all_molecules(), await repo.all_genes())
@@ -124,5 +161,6 @@ async def connection(repo: Repo, start: str, goal: str, max_depth: Annotated[int
         if entity_id not in graph:
             raise not_found(f"Entity '{entity_id}'")
     node, cutoff = find_connection(graph, start, goal, max_depth, include_common)
-    return Connection(found=node is not None, cutoff=cutoff, steps=rebuild_path(graph, node),
-        sources=await sources_status(repo, ["reactome", "uniprot", "ensembl"]))
+    result = Connection(found=node is not None, cutoff=cutoff, steps=rebuild_path(graph, node), sources=sources)
+    await repo.save_analysis(user.username, analysis_kind, params, result)
+    return result

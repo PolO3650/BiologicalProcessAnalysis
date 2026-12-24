@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.deps import require_admin, require_self_or_admin
 from app.repository import NotFound
 from app.routers.common import Limit, Offset, Repo, not_found
-from app.schemas import Role, RoleUpdate, User, UserPage, UserUpdate
+from app.schemas import Role, RoleUpdate, SavedAnalysisPage, User, UserPage, UserUpdate
 from app.security import hash_password
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -65,3 +65,19 @@ async def delete_user(username: str, repo: Repo, user: Annotated[User, Depends(r
     except NotFound: # Deals with missing users, and below the refresh tokens are generally deleted for all sessions as the account no longer officially exist no mater the device.
         raise not_found(f"User '{username}'")
     await repo.revoke_refresh_tokens(username)
+
+# Fetches a paginated list with the summary of the analysis the user has done (only themselves or admins can see them).
+@router.get("/{username}/history", response_model=SavedAnalysisPage, dependencies=[Depends(require_self_or_admin)])
+async def user_history(username: str, repo: Repo, limit: Limit = 20, offset: Offset = 0):
+    """Obtains a paginated list of the analyses the user has run, from most recent to least, relying on the repository methods (only you or any admin can see your history)."""
+    items, total = await repo.list_history(username, limit, offset)
+    return SavedAnalysisPage(items=items, total=total, limit=limit, offset=offset)
+
+# Removes an entry from the user's history, taking the Takes user out of the user, date dictionary: the saved result stays for everyone else.
+@router.delete("/{username}/history/{analysis_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(require_self_or_admin)])
+async def delete_from_history(username: str, analysis_id: str, repo: Repo):
+    """Removes an analysis from the user's history by deleting the user reference in the analysis data structure."""
+    try:
+        await repo.remove_from_history(username, analysis_id)
+    except NotFound:
+        raise not_found(f"Analysis '{analysis_id}'")

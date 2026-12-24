@@ -9,7 +9,7 @@ ENSEMBL_GENE_PATTERN = r"^ENSG\d{11}$"
 REACTOME_EXPORTER = "https://reactome.org/ContentService/exporter"
 CHEBI_COMPOUND = "https://www.ebi.ac.uk/chebi/backend/api/public/compound"
 
-# Type declarations: id of reactome entries, molecules and genes, rule to pick the first shown reaction and type of enzymes and molecules, as well as the chromosome possibilities, the sorting options for the hub analysis and the node types for the connection analysis.
+# Type declarations: id of reactome entries, molecules and genes, rule to pick the first shown reaction and type of enzymes and molecules, as well as the chromosome possibilities, the sorting options for the hub analysis, the node types for the connection analysis, the paper timeline entity options and the different types of analysis.
 ReactomeId = Annotated[str, Field(pattern=REACTOME_ID_PATTERN, examples=["R-HSA-70171"])]
 MoleculeId = Annotated[str, Field(pattern=MOLECULE_ID_PATTERN, examples=["P19367"])]
 GeneId = Annotated[str, Field(pattern=ENSEMBL_GENE_PATTERN, examples=["ENSG00000156515"])]
@@ -20,6 +20,8 @@ ChromosomeKind = Literal["1", "2", "3", "4", "5", "6", "7", "8", "9", "10",
     "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "X", "Y", "MT"]
 HubOrder = Literal["pathways", "steps"]
 EntityKind = Literal["pathway", "reaction", "protein", "small_molecule", "gene"]
+PaperKind = Literal["pathway", "reaction", "protein"]
+AnalysisKind = Literal["hubs", "backups-diseases", "papers", "backup-genes", "connection"]
 RunStatus = Literal["running", "succeeded", "partial", "skipped", "failed"] # skipped added when the run is not done due to the lack of data changes.
 USERNAME_PATTERN = r"^[a-z0-9_]{3,30}$"
 Role = Literal["user", "admin"]
@@ -182,7 +184,7 @@ class SourceHealth(BaseModel):
     last_checked: AwareDatetime | None = Field(
         description="Last time the source was checked (data up to date, success/skipped).")
     last_changed: AwareDatetime | None = Field(
-        description="Last time data was loaded from the source (success)")
+        description="Last time the stored data changed")
     last_error: str | None
     release: str | None = Field(default=None, description="Release of the stored data")
 
@@ -256,6 +258,14 @@ class Connection(BaseModel):
     steps: list[ConnectionStep]
     sources: dict[str, SourceHealth] = Field(description="State and age of the data used") # Information about the source this was extracted from (release, last changed and last run status are the ones we want), we reuse an existing class instead of making a new one.
 
+# Class needed for each user's history: any of the analyses, without its result.
+class SavedAnalysis(BaseModel):
+    """An analysis of the history: which one it was, with what parameters, when it was calculated and when the user ran it."""
+    analysis_id: str
+    kind: AnalysisKind
+    params: dict
+    run_at: AwareDatetime = Field(description="Last time the user ran it") # The last time a user wanted to see its value.
+
 # Classes needed for the users and their tokens.
 class UserCreate(BaseModel):
     """What a person sends to register."""
@@ -287,6 +297,25 @@ class UserUpdate(BaseModel): # Used for user data changes (updates), without rol
     """Changes to a profile: only the fields sent are changed."""
     display_name: str | None = Field(default=None, max_length=60)
     password: str | None = Field(default=None, min_length=8, max_length=128)
+
+# Classes needed for the usage statistics of the admin.
+class RouteUsage(BaseModel):
+    """Requests received by one endpoint."""
+    method: str # get, post, ..
+    route: str # /----
+    requests: int # amount.
+    client_errors: int # amount.
+    server_errors: int # amount.
+    avg_ms: float
+    max_ms: float
+
+class UserUsage(BaseModel):
+    """Requests made by one user (null for the ones that haven't logged in)."""
+    username: str | None 
+    requests: int # amount.
+    client_errors: int # amount.
+    server_errors: int # amount.
+    last_seen: AwareDatetime
 
 # Page versions of the previous classes.
 class PathwayPage(BaseModel):
@@ -329,10 +358,16 @@ class HubPage(BaseModel):
 class BackupGenePage(BaseModel):
     items: list[BackupGene]
     total: int
-    limit: int
-    offset: int
+    limit: int | None # None means it refers to the whole page.
+    offset: int | None # # None means it refers to the whole page.
     without_data: int = Field(description="Amount of proteins left out because their protein or gene data is missing")
     sources: dict[str, SourceHealth] = Field(description="State and age of the data used") # Information about the source this was extracted from (release, last changed and last run status are the ones we want), we reuse an existing class instead of making a new one.
+
+class SavedAnalysisPage(BaseModel):
+    items: list[SavedAnalysis]
+    total: int
+    limit: int
+    offset: int
 
 class UserPage(BaseModel):
     items: list[User]

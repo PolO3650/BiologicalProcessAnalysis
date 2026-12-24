@@ -2,10 +2,11 @@
 from uuid import uuid4
 from datetime import datetime, timezone
 from fastapi import Request
+from pydantic import BaseModel
 from pymongo import ReturnDocument, UpdateOne
 from pymongo.errors import DuplicateKeyError
 from pymongo.asynchronous.database import AsyncDatabase, AsyncCollection
-from app.schemas import EnzymeCoverage, HubOrder, Pathway, ProteinInfo, Reaction, Molecule, Gene, EtlRun, SourceHealth, User
+from app.schemas import EnzymeCoverage, HubOrder, Pathway, ProteinInfo, Reaction, Molecule, Gene, EtlRun, SavedAnalysis, SourceHealth, User
 
 NO_ID = {"_id": 0}
 
@@ -25,6 +26,7 @@ class MongoRepository:
         self.runs = db.etl_runs
         self.users = db.users
         self.refresh_tokens = db.refresh_tokens
+        self.analyses = db.analyses
 
     # Shows the used categories that classify the accepted pathways.
     async def list_categories(self) -> list[str]:
@@ -176,7 +178,7 @@ class MongoRepository:
         checked = await self.runs.find_one({"source": source, 
             "status": {"$in": ["succeeded", "skipped"]}}, NO_ID, sort=newest_first)
         changed = await self.runs.find_one({"source": source,
-            "status": "succeeded"}, NO_ID, sort=newest_first)
+            "$or": [{"inserted": {"$gt": 0}}, {"updated": {"$gt": 0}}]}, NO_ID, sort=newest_first)
         return SourceHealth(
             last_run_status=last["status"] if last else None,
             last_checked=checked["finished_at"] if checked else None,
@@ -261,6 +263,38 @@ class MongoRepository:
                 disease_count=len(protein["diseases"])))
         return enzymes, without_data
     
+    # Analyses storage methods: each result is stored once and shared with everyone thanks to a dictionary of the users that ran it and the time when they did.
+    # Returns the saved result of an analysis of the provided type (avoids mismatches) with exactly the passed parameters, no matter who ran it.
+    async def get_analysis(self, kind: str, params: dict) -> dict | None:
+        doc = await self.analyses.find_one({"kind": kind, "params": params})
+        return doc["result"] if doc else None
+
+    # Saves the result of the analysis (it has a different format for each one), replacing the previous result if there was one, and updating the user, date history dictionary.
+    async def save_analysis(self, username: str, kind: str, params: dict, result: BaseModel) -> None:
+        now = datetime.now(timezone.utc)
+        await self.analyses.update_one({"kind": kind, "params": params},
+            {"$set": {"result": result.model_dump(), f"users.{username}": now},
+             "$setOnInsert": {"analysis_id": uuid4().hex}}, upsert=True)
+
+    # Updates the analysis that another user has already done by adding the user to the user, date dictionary with the current time, and if the entry doesn't exist (for the analysis that aren't stored), it makes a new one.
+    async def add_to_history(self, username: str, kind: str, params: dict) -> None:
+        await self.analyses.update_one({"kind": kind, "params": params},
+            {"$set": {f"users.{username}": datetime.now(timezone.utc)},
+             "$setOnInsert": {"analysis_id": uuid4().hex}}, upsert=True)
+
+    # Returns a paginated list of the analyses that have the user in their user, date dictionary, sorting by the running date on reverse, newest to oldest (without the result for the history).
+    async def list_history(self, username: str, limit: int, offset: int) -> tuple[list[SavedAnalysis], int]:
+        query = {f"users.{username}": {"$exists": True}}
+        cursor = self.analyses.find(query, {"_id": 0, "result": 0}).sort(f"users.{username}", -1).skip(offset).limit(limit)
+        items = [SavedAnalysis(run_at=doc["users"][username], **doc) async for doc in cursor] # Deals with the run date separately as it's nested inside the user, date dictionary.
+        return items, await self.analyses.count_documents(query)
+    
+    # Takes the user out of the user, date dictionary: the result stays for everyone else.
+    async def remove_from_history(self, username: str, analysis_id: str) -> None:
+        result = await self.analyses.update_one({"analysis_id": analysis_id, f"users.{username}": {"$exists": True}},
+            {"$unset": {f"users.{username}": ""}})
+        if result.matched_count == 0: raise NotFound(analysis_id)
+
     # User and token methods.
     async def create_user(self, username: str, password_hash: str, role: str, display_name: str = "") -> User:
         doc = {"username": username, "password_hash": password_hash, "role": role, "display_name": display_name,

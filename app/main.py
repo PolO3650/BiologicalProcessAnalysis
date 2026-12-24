@@ -5,8 +5,9 @@ from app.db import lifespan
 from app.deps import get_current_user, require_admin
 from app.etl.etl import SOURCES
 from fastapi.middleware.cors import CORSMiddleware
+from app.middleware import observability
 from app.repository import MongoRepository
-from app.routers import analytics, auth, etl, pathways, reactions, molecules, genes, users
+from app.routers import admin, analytics, auth, etl, pathways, reactions, molecules, genes, users
 from app.schemas import Health
 
 # Dependencies that allow us to codify for each set of routes (router) Who can use each one (it can also be configured at route level).
@@ -18,8 +19,10 @@ app = FastAPI(title="BiologicalProcessAnalysis", version="2.0.0", lifespan=lifes
 # Browsers only let the pages of these origins call the API.
 app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origins,
     allow_methods=["*"], allow_headers=["Authorization", "Content-Type"])
+app.middleware("http")(observability) # It wraps every request.
 app.include_router(auth.router) # All public except /auth/me, only you can do that.
 app.include_router(users.router) # Route-specific dependencies will be used.
+app.include_router(admin.router, dependencies=ADMIN) # Routes with admin specific endpoints.
 
 # The exploration and analysis features require users to be logged in, and the etl run functions, admin permissions (normal users shouldn't be able to control the flow of the data).
 app.include_router(pathways.router, dependencies=LOGGED_IN)
