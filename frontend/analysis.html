@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analysis | BioTrace</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/pages/analysis.js"></script>
+</head>
+<body>
+<header id="header"></header>
+<main>
+<h1>Analysis</h1>
+<p class="lead" style="max-width: 60em">Choose the question you would like to answer relying on the gathered data. Every analysis is saved in your history.</p>
+<div class="cards">
+<a class="card" href="backups.html">
+<h2>Are enzymes without a backup linked to more diseases?</h2>
+<p>Compare enzymes that others can cover for with the ones that work alone.</p>
+<span class="tags"><span class="tag">Reactome</span><span class="tag">UniProt</span></span>
+</a>
+<a class="card" href="connection.html">
+<h2>How are two elements connected?</h2>
+<p>Find the shortest path between any two elements (pathways, reactions, molecules or genes).</p>
+<span class="tags"><span class="tag">Ensembl</span><span class="tag">Reactome</span><span class="tag">UniProt</span></span>
+</a>
+<a class="card" href="papers.html">
+<h2>How has research evolved?</h2>
+<p>See how many papers were published each year about a pathway, a reaction or a protein of your choice.</p>
+<span class="tags"><span class="tag">Reactome</span><span class="tag">UniProt</span></span>
+</a>
+<a class="card" href="backup-genes.html">
+<h2>Which genes could cover for another's malfunction?</h2>
+<p>For each protein linked to a disease, find the gene most similar to its own.</p>
+<span class="tags"><span class="tag">Ensembl</span><span class="tag">UniProt</span></span>
+</a>
+<a class="card" href="hubs.html">
+<h2>Which molecules show up the most?</h2>
+<p>Rank them by how many reactions or pathways they take part in.</p>
+<span class="tags"><span class="tag">Reactome</span></span>
+</a>
+</div>
+<footer class="sources" id="sources"></footer>
+</main>
+<noscript><p style="padding: 32px">BioTrace needs JavaScript to work.</p></noscript>
+</body>
+</html>

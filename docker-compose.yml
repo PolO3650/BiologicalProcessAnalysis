@@ -1,0 +1,30 @@
+services:
+  # Database: its data survives restarts, as it's kept in a volume. It has no ports because only the API uses it.
+  mongo:
+    image: mongo:8
+    volumes:
+      - ./data:/data/db
+    healthcheck: # Used to make sure the database service is running with the simplest command possible, ping, with --eval as we don't need another console.
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      retries: 20
+
+  # Nginx from the frontend looks for "api", gets the MONGODB_URI from the .env file, and if it isn't there, from here.
+  api:
+    build: .
+    env_file: .env
+    environment:
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017}
+    ports:
+      - "8000:8000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  # Nginx listens to 80, and 8080 is most likely free unlike 80 from the computer.
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - api

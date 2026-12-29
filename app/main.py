@@ -1,8 +1,10 @@
 from fastapi import Depends, FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from pymongo.errors import PyMongoError
 from app.config import get_settings
 from app.db import lifespan
 from app.deps import get_current_user, require_admin
+from app.errors import database_down_error, invalid_request, unexpected_error
 from app.etl.etl import SOURCES
 from fastapi.middleware.cors import CORSMiddleware
 from app.middleware import observability
@@ -15,11 +17,11 @@ LOGGED_IN = [Depends(get_current_user)]
 ADMIN = [Depends(require_admin)]
 # Changed name and description, and added the routes from all the files (data models, etl and analytics).
 app = FastAPI(title="BiologicalProcessAnalysis", version="2.0.0", lifespan=lifespan,
-              description="Biological processes explorer that also offers different analytical processes to its users.")
-# Browsers only let the pages of these origins call the API.
-app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origins,
-    allow_methods=["*"], allow_headers=["Authorization", "Content-Type"])
+    description="Biological processes explorer that also offers different analytical processes to its users.")
+
 app.middleware("http")(observability) # It wraps every request.
+app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origins,
+    allow_methods=["*"], allow_headers=["Authorization", "Content-Type"]) # Browsers only let the pages of these origins call the API.
 app.include_router(auth.router) # All public except /auth/me, only you can do that.
 app.include_router(users.router) # Route-specific dependencies will be used.
 app.include_router(admin.router, dependencies=ADMIN) # Routes with admin specific endpoints.
@@ -32,6 +34,10 @@ app.include_router(molecules.router, dependencies=LOGGED_IN)
 app.include_router(genes.router, dependencies=LOGGED_IN)
 app.include_router(analytics.router, dependencies=LOGGED_IN)
 app.include_router(etl.router, dependencies=ADMIN)
+
+app.add_exception_handler(RequestValidationError, invalid_request)
+app.add_exception_handler(PyMongoError, database_down_error)
+app.add_exception_handler(Exception, unexpected_error)
 
 @app.get("/health", response_model=Health, tags=["meta"])
 async def health(request: Request, response: Response):

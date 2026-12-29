@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioTrace</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/pages/home.js"></script>
+</head>
+<body>
+<header id="header"></header>
+<main>
+<div class="home">
+<div>
+<h1>BioTrace - Biological Process Analysis</h1>
+<h2 style="color: var(--gene)">Explore how your cells work</h2>
+<p style="margin-bottom: 32px">Metabolic pathways, proteins and genes from Reactome, UniProt and Ensembl, connected in one place.</p>
+<h2 style="color: var(--pathway)">Uncover what the data hides</h2>
+<p>Discover meaningful connections, key molecules, possible backup genes, and much more!</p>
+</div>
+<svg viewBox="0 0 640 640" role="img" aria-label="A cell under a fluorescence microscope, with its nucleus in blue and its mitochondria in pink">
+<defs>
+<radialGradient id="cyto"><stop offset="0" stop-color="#5A3FB0"></stop><stop offset="0.8" stop-color="#3B2685"></stop><stop offset="1" stop-color="#4A33A0"></stop></radialGradient>
+<radialGradient id="nuc"><stop offset="0" stop-color="#8FEBFF"></stop><stop offset="0.7" stop-color="#3FA9DB"></stop><stop offset="1" stop-color="#2C7FC0"></stop></radialGradient>
+<g id="mito">
+<rect x="-52" y="-21" width="104" height="42" rx="21" fill="#A32A72" stroke="#FF86BF" stroke-width="4"></rect>
+<path d="M-34 -19V6M-18 19V-7M-2 -19V7M14 19V-7M30 -19V6" fill="none" stroke="#FF86BF" stroke-width="4" stroke-linecap="round"></path>
+</g>
+</defs>
+<path d="M330 28C440 20 560 78 600 190C636 290 618 420 540 516C468 604 340 630 232 596C116 560 30 460 26 334C22 220 78 118 172 68C222 42 276 32 330 28Z" fill="url(#cyto)" stroke="#A596DB" stroke-width="5"></path>
+<g fill="none" stroke="#8D78D6" stroke-width="7" stroke-linecap="round">
+<path d="M196 214C160 262 154 340 188 396"></path><path d="M168 200C126 260 120 350 160 416"></path><path d="M448 262C470 312 462 366 432 404"></path>
+</g>
+<circle cx="316" cy="308" r="112" fill="url(#nuc)" stroke="#C9F5FF" stroke-width="4"></circle>
+<circle cx="344" cy="286" r="30" fill="#1F5FA0"></circle>
+<path d="M248 300c18 -26 34 20 52 -4M262 350c22 20 36 -20 58 2s34 10 52 -8M280 244c14 14 28 -10 44 2" fill="none" stroke="#1F5FA0" stroke-width="6" stroke-linecap="round"></path>
+<use href="#mito" transform="translate(262 120) rotate(-18)"></use>
+<use href="#mito" transform="translate(438 134) rotate(24)"></use>
+<use href="#mito" transform="translate(536 250) rotate(72)"></use>
+<use href="#mito" transform="translate(512 420) rotate(-52)"></use>
+<use href="#mito" transform="translate(392 518) rotate(-12)"></use>
+<use href="#mito" transform="translate(240 512) rotate(20)"></use>
+<use href="#mito" transform="translate(84 312) rotate(84)"></use>
+<g fill="#FFC94D"><circle cx="150" cy="150" r="9"></circle><circle cx="352" cy="82" r="7"></circle><circle cx="470" cy="200" r="7"></circle><circle cx="440" cy="446" r="9"></circle><circle cx="316" cy="462" r="7"></circle><circle cx="148" cy="472" r="9"></circle><circle cx="314" cy="566" r="7"></circle><circle cx="570" cy="340" r="7"></circle></g>
+</svg>
+</div>
+</main>
+<noscript><p style="padding: 32px">BioTrace needs JavaScript to work.</p></noscript>
+</body>
+</html>

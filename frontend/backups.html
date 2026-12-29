@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Are enzymes without a backup linked to more diseases? | BioTrace</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/pages/backups.js"></script>
+</head>
+<body>
+<header id="header"></header>
+<main>
+<h1>Are enzymes without a backup linked to more diseases?</h1>
+<p class="lead">Compare enzymes that others can cover for with the ones that work alone.</p>
+<form class="panel filters" id="filters" aria-label="Filters" novalidate>
+<div style="flex: 0 1 430px"><label class="label" for="pathway_id">Pathway</label>
+<select class="field" id="pathway_id" name="pathway_id" aria-describedby="pathway_id-error"><option value="">All the pathways</option></select>
+<p class="error-text" id="pathway_id-error" role="alert"></p></div>
+<div style="flex: 0 1 320px"><label class="label" for="groups">Number of groups</label>
+<div class="slider"><input id="groups" name="groups" type="range" min="2" max="10" step="1" value="4"><output for="groups">4</output></div></div>
+<button class="button main submit">Analyse</button>
+</form>
+<section class="result" id="result" aria-live="polite"><p class="muted">Choose your filters and press Analyse to compare the groups.</p></section>
+<p class="sources" id="sources"></p>
+</main>
+<noscript><p style="padding: 32px">BioTrace needs JavaScript to work.</p></noscript>
+</body>
+</html>

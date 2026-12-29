@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How has research evolved? | BioTrace</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/pages/papers.js"></script>
+</head>
+<body>
+<header id="header"></header>
+<main>
+<h1>How has research evolved?</h1>
+<p class="lead">See how many papers were published each year about a pathway, a reaction or a protein of your choice.</p>
+<form class="panel filters rows" id="filters" aria-label="Filters" novalidate>
+<div id="first-picker"></div>
+<div class="row" id="second" style="align-items: flex-start" hidden><div id="second-picker" style="flex: 1 1 400px; min-width: 0"></div><button type="button" class="button" id="remove" aria-label="Remove the second element" style="margin-top: 32px">Remove</button></div>
+<div><div class="row" style="align-items: flex-end; gap: 20px 24px">
+<div><label class="label" for="start_year">From (optional)</label><input class="field short" id="start_year" name="start_year" type="number" min="1900" max="2030" placeholder="Any" aria-describedby="years-error"></div>
+<div><label class="label" for="end_year">To (optional)</label><input class="field short" id="end_year" name="end_year" type="number" min="1900" max="2030" placeholder="Any" aria-describedby="years-error"></div>
+<button type="button" class="button" id="compare">Compare with another</button>
+<button class="button main submit">Analyse</button></div>
+<p class="error-text" id="years-error" role="alert"></p></div>
+</form>
+<section class="result" id="result" aria-live="polite"><p class="muted">Choose your filters and press Analyse to see the papers.</p></section>
+<p class="sources" id="sources"></p>
+</main>
+<noscript><p style="padding: 32px">BioTrace needs JavaScript to work.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which molecules show up the most? | BioTrace</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/style.css">
+<script type="module" src="js/pages/hubs.js"></script>
+</head>
+<body>
+<header id="header"></header>
+<main>
+<h1>Which molecules show up the most?</h1>
+<p class="lead">Rank them by how many reactions or pathways they take part in.</p>
+<form class="panel filters" id="filters" aria-label="Filters" novalidate>
+<div><div class="label">Sort by</div>
+<div class="options" role="radiogroup" aria-label="Sort by"><label><input type="radio" name="sort_by" value="steps" checked>Reactions</label><label><input type="radio" name="sort_by" value="pathways">Pathways</label></div></div>
+<div><div class="label">Type</div>
+<div class="options" role="radiogroup" aria-label="Type"><label><input type="radio" name="kind" value="" checked>All</label><label><input type="radio" name="kind" value="protein">Proteins</label><label><input type="radio" name="kind" value="small_molecule">Small molecules</label></div></div>
+<div><label class="label" for="min_count" id="minimum-label">Minimum reactions</label>
+<input class="field short" id="min_count" name="min_count" type="number" min="1" step="1" value="1"></div>
+<div><div class="label">Common molecules</div>
+<label class="switch"><input type="checkbox" role="switch" name="include_common" aria-label="Include common molecules">Include</label></div>
+<button class="button main submit">Analyse</button>
+</form>
+<section class="result" id="result" aria-live="polite"><p class="muted">Choose your filters and press Analyse to see the ranking.</p></section>
+<p class="sources" id="sources"></p>
+</main>
+<noscript><p style="padding: 32px">BioTrace needs JavaScript to work.</p></noscript>
+</body>
+</html>
