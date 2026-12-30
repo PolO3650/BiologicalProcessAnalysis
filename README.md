@@ -96,4 +96,4 @@ LOADTEST_PASSWORD=loadtest-pass NO_CACHE=1 locust -H http://localhost:8000 --hea
 
 They simulate a user log in different places 10 or 50 times (same user), fetching pathway data and occasionally running the connection analysis, with and without caching, storing the results in html files to compare them afterwards.
 
-For Docker, use the same commands, but add ```docker compose exec -e``` before each one (with -e to to pass the environment variable correctly), and remove the html part at the end to see the results in the terminal.
+For Docker, use the same commands, but add ```docker compose exec -e``` before each one (with -e to to pass the environment variable correctly), api before locust, and remove the html part at the end to see the results in the terminal.
