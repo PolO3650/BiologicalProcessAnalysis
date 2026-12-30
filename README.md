@@ -61,7 +61,7 @@ curl localhost:8000/pathways/R-HSA-70171 -H "Authorization: Bearer $TOKEN"
 # Analysis: the five molecules that take part in the most steps.
 curl "localhost:8000/analytics/hubs?limit=5" -H "Authorization: Bearer $TOKEN"
 
-# Analysis: how is glucoseconnected to the citric acid cycle?
+# Analysis: how is glucose connected to the citric acid cycle?
 curl "localhost:8000/analytics/connection?start=CHEBI:4167&goal=R-HSA-71403" -H "Authorization: Bearer $TOKEN"
 
 # Log in as admin in order to run the last command (fetch source data).
@@ -73,15 +73,19 @@ curl -X POST localhost:8000/etl/reactome/run -H "Authorization: Bearer $ADMIN_TO
 
 ## Tests
 
-They need a separate MongoDB to avoid interference with real data, and you run them all at once with the command below
+They need a separate MongoDB to avoid interference with real data, and you run them all at once with the command below. If you are running the project without Docker, then pick the second command.
 
 ```bash
-python -m pytest tests -v
+docker compose exec api python -m pytest tests -v
+```
+
+```bash
+python3 -m pytest tests -v
 ```
 
 ## Load test
 
-With the API running, run:
+With the API running and without Docker, run:
 
 ```bash
 LOADTEST_PASSWORD=loadtest-pass locust -H http://localhost:8000 --headless -u 10 -r 5 --reset-stats -t 75s --html cache_10.html
@@ -91,3 +95,5 @@ LOADTEST_PASSWORD=loadtest-pass NO_CACHE=1 locust -H http://localhost:8000 --hea
 ```
 
 They simulate a user log in different places 10 or 50 times (same user), fetching pathway data and occasionally running the connection analysis, with and without caching, storing the results in html files to compare them afterwards.
+
+For Docker, use the same commands, but add ```docker compose exec -e``` before each one (with -e to to pass the environment variable correctly), and remove the html part at the end to see the results in the terminal.
