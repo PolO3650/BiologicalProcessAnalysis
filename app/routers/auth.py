@@ -33,7 +33,7 @@ async def register(data: UserCreate, repo: Repo):
 # Does the login: gets the user data, verifies the password (takes the same time for a non exitent user (None passed) and a fake password) and returns the tokens if the validation went okay (if not, 401: I don't know who you are).
 @router.post("/login", response_model=TokenPair)
 async def login(form: Annotated[OAuth2PasswordRequestForm, Depends()], repo: Repo, settings: Config):
-    """Checks the credentials (raises an execption if the validation failed) and returns both tokens."""
+    """Checks the credentials (raises an exception if the validation failed) and returns both tokens."""
     record = await repo.get_user_record(form.username) # None if the user isn't found.
     # Same answer (and same time) for a user that doesn't exist and for a wrong password.
     if not verify_password(form.password, record["password_hash"] if record else None):
@@ -56,7 +56,7 @@ async def refresh(data: RefreshRequest, repo: Repo, settings: Config):
         raise UNAUTHENTICATED # 401, I don't know who you are.
     return await issue_tokens(record["username"], record["role"], repo, settings) # 4. A new pair.
 
-# Logs the user out by verifying the token data (with error handling if the user isn't authenticated) and sucessfully deleting the refresh token.
+# Logs the user out by verifying the token data (with error handling if the user isn't authenticated) and successfully deleting the refresh token.
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(data: RefreshRequest, repo: Repo, settings: Config):
     """Invalidates the refresh token (the access token still works until it expires, 15 minutes by default)."""

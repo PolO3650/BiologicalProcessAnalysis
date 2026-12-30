@@ -26,7 +26,7 @@ async def find_saved(repo: MongoRepository, username: str, kind: str, params: di
     await repo.add_to_history(username, kind, params) # We add the user to the user, date dictionary.
     return {**result, "sources": sources} # Returns the saved result (** turns a dictionary to a series of named parameters), with the current state of their sources, the ones used to calculate it.
 
-# Auxiliar function that splits the enzymes into groups of the same width by coverage and merges all their data into a list of coverage groups.
+# Auxiliary function that splits the enzymes into groups of the same width by coverage and merges all their data into a list of coverage groups.
 def coverage_groups(enzymes: list[EnzymeCoverage], number: int) -> list[CoverageGroup]:
     amounts, with_disease, diseases = [0] * number, [0] * number, [0] * number
     for enzyme in enzymes:
@@ -39,8 +39,8 @@ def coverage_groups(enzymes: list[EnzymeCoverage], number: int) -> list[Coverage
         min_coverage=round(100 * position / number, 1), # Lower boundary, positions are zero indexed.
         max_coverage=round(100 * (position + 1) / number, 1), # Upper boundary, positions are zero indexed.
         enzymes=amounts[position],
-        disease_percentage=round(100 * with_disease[position] / amounts[position], 1) if amounts[position] else None, # The if condition accounts for empty groups and avoids zero divison.
-        average_diseases=round(diseases[position] / amounts[position], 2) if amounts[position] else None) # The if condition accounts for empty groups and avoids zero divison.
+        disease_percentage=round(100 * with_disease[position] / amounts[position], 1) if amounts[position] else None, # The if condition accounts for empty groups and avoids zero division.
+        average_diseases=round(diseases[position] / amounts[position], 2) if amounts[position] else None) # The if condition accounts for empty groups and avoids zero division.
         for position in range(number)]
 
 # Auxiliary function that builds a query dictionary with the analysis parameters and the state of the sources to see if anyone has run this specific analysis without data changes to reuse the calculations, and returns the result along the source data and query_parameters to reuse it later.
@@ -48,7 +48,9 @@ async def fetch_repeated_analysis(analysis_kind: str, sources: list[str], repo: 
     """Obtains the saved result of the analysis (None if it has to be calculated), and also the state of its sources and its query parameters to avoid calculating them again."""
     query_parameters = {name: value for name, value in params.items() if name not in ("limit", "offset")}
     sources = await sources_status(repo, sources)
-    saved = await find_saved(repo, user.username, analysis_kind, query_parameters, sources)
+    # no_cache check added to skip the database trip for the locust test, pop removes the parameter from the dictionary to not affect find_saved nor the future save_analysis method.
+    saved = None if query_parameters.pop("no_cache", False) else await find_saved(
+        repo, user.username, analysis_kind, query_parameters, sources)
     return saved, sources, query_parameters
 
 # Fetches a list of molecules sorted by different criteria, altered, along the molecules that appear in it (filters) according to the query parameters. Outside of the common ones, we first have sort_by, which changes the way the ranking is done (by the amount of reactions or pathways, reactions by default): it only allows these two modes.
@@ -56,8 +58,9 @@ async def fetch_repeated_analysis(analysis_kind: str, sources: list[str], repo: 
 @router.get("/hubs", response_model=HubPage)
 async def hubs(repo: Repo, user: CurrentUser, limit: Limit = 20, offset: Offset = 0, sort_by: HubOrder = "steps",
     kind: MoleculeKind | None = None, include_common: bool = False, min_count: MinCount = 1):
-    """Ranks all molecules by the number of steps or pathways they take part in applying the query parameter filters to limit the amount/type of molecules in the ranking."""
-    # Fetches the paginated list of molecules filtered using the parameter criteria, and notes down that this user has done thi query before.
+    """Ranks all molecules by the number of steps or pathways they take part in applying the query parameter filters to limit the amount/type of molecules in the ranking.
+    **Interpretation:** `step_count` tells us how much a molecule is used, and `pathway_count`, how many processes it connects. The higher they are, the more processes would be affected if the molecule was missing."""
+    # Fetches the paginated list of molecules filtered using the parameter criteria, and notes down that this user has done this query before.
     molecules, total = await repo.list_hubs(limit, offset, sort_by, kind, include_common, min_count)
     items = [Hub(mol_id=molecule.mol_id, kind=molecule.kind, name=molecule.name,
         step_count=molecule.step_count, pathway_count=molecule.pathway_count) for molecule in molecules]
@@ -65,11 +68,12 @@ async def hubs(repo: Repo, user: CurrentUser, limit: Limit = 20, offset: Offset 
     result = HubPage(items=items, total=total, limit=limit, offset=offset, sources=await sources_status(repo, ["reactome"]))
     return result
 
-# Compares how related to diseases the absense of enzime backup in reactions is (for all the pathways or a single one), by aggregating all enzimes together with a similar backup ratio in the reactions and seeing how many diseases on average occur in every group, the amount of which is variable (query parameter).
+# Compares how related to diseases the abscense of enzime backup in reactions is (for all the pathways or a single one), by aggregating all enzimes together with a similar backup ratio in the reactions and seeing how many diseases on average occur in every group, the amount of which is variable (query parameter).
 @router.get("/backups-diseases", response_model=BackupAnalysis)
 async def backups(repo: Repo, user: CurrentUser, pathway_id: Annotated[str | None, Query(pattern=REACTOME_ID_PATTERN)] = None,
     groups: Annotated[int, Query(ge=2, le=10, description="Number of coverage groups to compare")] = 4):
-    """Compares the relation with diseases of the enzymes whose steps have a backup and the ones that work alone (dividing them in different groups according to the coverage %, amount of reactions when they have backup divided by the number of reactions they catalyze)."""
+    """Compares the relation with diseases of the enzymes whose steps have a backup and the ones that work alone (dividing them in different groups according to the coverage %, amount of reactions when they have backup divided by the number of reactions they catalyze).
+    **Interpretation:** the coverage of an enzyme is the ratio of its steps with a backup with all its steps. About the results: if the percentage of diseases and the diseases average go down as the coverage goes up, it tells us that having backups may protect from diseases, but it's only correlation, not solid proof."""
     # Checks if someone has run the same query beforehand with the same data to avoid calculating it again.
     params, analysis_kind  = locals(), "backups-diseases"
     result, sources, params = await fetch_repeated_analysis(analysis_kind, ["reactome", "uniprot"], **params)
@@ -84,10 +88,11 @@ async def backups(repo: Repo, user: CurrentUser, pathway_id: Annotated[str | Non
     await repo.save_analysis(user.username, analysis_kind, params, result)
     return result
 
-# Papers per year about a pathway, a reaction (both from reactome) or a protein (from uniprot): exactly one of them (the years are query parameters that allow to specifiy a year range, if needed).
+# Papers per year about a pathway, a reaction (both from reactome) or a protein (from uniprot): exactly one of them (the years are query parameters that allow to specify a year range, if needed).
 @router.get("/papers", response_model=PaperEvolution)
 async def papers(repo: Repo, user: CurrentUser, kind: PaperKind, element_id: str, start_year: Year = None, end_year: Year = None):
-    """Shows how the research about a pathway, a reaction or a protein (exactly one of the 3 has to be chosen) evolved over the years."""
+    """Shows how the research about a pathway, a reaction or a protein (exactly one of the 3 has to be chosen) evolved over the years.
+    **Interpretation:** the more papers in the analysis, the more knowledge experts have about the chosen element (there might be papers, especially the most recent ones, that might not have been put in reactome or UniProt yet)."""
     # Parameter validation and object data fetching.
     if start_year and end_year and end_year < start_year:
         raise HTTPException(422, "The ending year in the range has to come after the starting year")
@@ -114,7 +119,8 @@ async def papers(repo: Repo, user: CurrentUser, kind: PaperKind, element_id: str
 @router.get("/backup-genes", response_model=BackupGenePage)
 async def backup_genes(repo: Repo, user: CurrentUser, limit: Limit = 20, offset: Offset = 0,
     min_identity: Annotated[float, Query(ge=50, le=100, description="Minimum similarity to be a possible backup")] = 60):
-    """Lists the proteins linked to diseases with the paralogue gene most similar to their own, sorted by the amount of diseases, which could possibly cover for it if it failed."""
+    """Lists the proteins linked to diseases with the paralogue gene most similar to their own, sorted by the amount of diseases, which could possibly cover for it if it failed.
+    **Interpretation:** From `min_identity` on (minimum aminoacid structure % that both proteins should share), they might be similar enough to do the same job, but this isn't proving anything, though."""
     # Checks if someone has run the same query beforehand with the same data, and uses the saved results to obtain the analysis data if there are any.
     params, analysis_kind  = locals(), "backup-genes" 
     result, sources, params = await fetch_repeated_analysis(analysis_kind, ["uniprot", "ensembl"], **params)
@@ -147,8 +153,10 @@ async def backup_genes(repo: Repo, user: CurrentUser, limit: Limit = 20, offset:
 # Looks for the shortest path between two entities of any type.
 @router.get("/connection", response_model=Connection)
 async def connection(repo: Repo, user: CurrentUser, start: str, goal: str, max_depth: Annotated[int, 
-    Query(ge=1, le=20, description="Maximum number of steps of the path")] = 10, include_common: bool = False):
-    """Finds how two entities (pathways, reactions, proteins, small molecules or genes) are connected by the shortest path excluding the common molecules by default to get significative results."""
+    Query(ge=1, le=20, description="Maximum number of steps of the path")] = 10, include_common: bool = False, 
+    no_cache: Annotated[bool, Query(description="Makes it so the code doesn't bother checking previous analysis and calculates it again")] = False):
+    """Finds how two entities (pathways, reactions, proteins, small molecules or genes) are connected by the shortest path excluding the common molecules by default to get significative results.
+    **Interpretation:** the shorter the path found, the more directly related the elements are (each jump is explained and it depends on the types on both ends), common molecules (water, ATP...) are skipped by default because them taking part in so many reactions wouldn't give meaningful results. With cutoff true, we are saying that we didn't find results because the maximum path length was reached, so there's hope for results if it gets increased."""
     # Checks if someone has run the same query beforehand with the same data to avoid calculating it again.
     params, analysis_kind  = locals(), "connection"
     result, sources, params = await fetch_repeated_analysis(analysis_kind, ["reactome", "uniprot", "ensembl"], **params)

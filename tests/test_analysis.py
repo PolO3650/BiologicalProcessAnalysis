@@ -83,7 +83,7 @@ def test_backups_and_diseases(client):
     "/analytics/backups-diseases?pathway_id=glycolysis", # Invalid pathway id.
     "/analytics/backup-genes?min_identity=20", # Minimum similarity has to be at least 50%.
     "/analytics/backup-genes?min_identity=high", # Minimum similarity has to be a number.
-    "/analytics/papers?kind=gene&element_id=ENSG00000156515", # The paper analysis can't be done wih genes.
+    "/analytics/papers?kind=gene&element_id=ENSG00000156515", # The paper analysis can't be done with genes.
     "/analytics/papers?kind=pathway&element_id=R-HSA-100&start_year=2020&end_year=2010"]) # The start year should never be greater than the ending year (null range).
 def test_invalid_parameters_are_422(client, url):
     # Parameter verification test.

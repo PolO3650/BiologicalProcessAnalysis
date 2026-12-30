@@ -247,7 +247,7 @@ class MongoRepository:
             {"$match": {"catalysts.members": {"$not": {"$regex": "^CHEBI:"}}}}, # Only proteins are accepted, as some complexes include small molecules.
             {"$group": {"_id": {"enzyme": "$catalysts.members", "reaction": "$st_id"}, # Merges entries of enzymes that are repeated in the same reaction (deals with a hypothetical rare case): everyone's has backup is the same so we pick the first one.
                 "has_backup": {"$first": "$has_backup"}}},
-            {"$group": {"_id": "$_id.enzyme", "steps": {"$sum": 1}, # Combines the data of the same enzime (which can be present in different reactions), counting each appearence it makes and the ones where it has backup (bool to int conversion).
+            {"$group": {"_id": "$_id.enzyme", "steps": {"$sum": 1}, # Combines the data of the same enzime (which can be present in different reactions), counting each appearance it makes and the ones where it has backup (bool to int conversion).
                 "covered_steps": {"$sum": {"$cond": ["$has_backup", 1, 0]}}}},
             {"$lookup": {"from": "molecules", "localField": "_id", 
                 "foreignField": "mol_id", "as": "molecule"}}, # Joins the enzim data with the protein data to find the disease information, to get the disease count in the protein related info field. 

@@ -46,7 +46,7 @@ async def update_user(username: str, update: UserUpdate, repo: Repo):
 # Changes the role of the username in the query parameter (it has to be independent from the other because only admins can change roles unlike what happens with the previous function's updates), and it also stops admins from demoting themselves so there is always at least one admin in the app. 
 @router.put("/{username}/role", response_model=User)
 async def set_role(username: str, data: RoleUpdate, repo: Repo, admin: Annotated[User, Depends(require_admin)]):
-    """Changes the role of a user,something only admins can do, but  never to themselves."""
+    """Changes the role of a user, something only admins can do, but never to themselves."""
     if username == admin.username: # The admin parameter is guaranteed to be an admin.
         raise HTTPException(status.HTTP_409_CONFLICT, "You can't demote yourslef: ask another administrator")
     try: # Relies on the repository method to update the user, and catches their exception.

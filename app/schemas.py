@@ -199,24 +199,30 @@ class Hub(BaseModel):
     """A molecule with its id, name, and number of steps and pathways it participates in."""
     mol_id: MoleculeId
     kind: MoleculeKind
-    name: str
-    step_count: int = Field(description="Stored steps it takes part in: how much it's used")
-    pathway_count: int = Field(description="Different pathways it takes part in: how many processes it connects")
+    name: str = Field(examples=["HK1"])
+    step_count: int = Field(examples=[12],
+        description="Stored steps it takes part in: how much it's used")
+    pathway_count: int = Field(examples=[3],
+        description="Different pathways it takes part in: how many processes it connects")
 
 # Auxiliary class for the backup analysis containing the data what we need to know about each enzyme.
 class EnzymeCoverage(BaseModel):
     """An enzyme's coverage fraction of one and the number of diseases it's linked to."""
-    coverage: float = Field(description="Fraction of one of its steps that other enzymes could also do")
+    coverage: float = Field(examples=[0.75],
+        description="Fraction of one of its steps that other enzymes could also do")
     disease_count: int
 
 # Auxiliary class for the backup analysis: a group of enzymes with a similar coverage.
 class CoverageGroup(BaseModel):
     """A group of enzymes with a similar backup coverage."""
-    min_coverage: float
-    max_coverage: float # The two combined define a percentage range.
+    # The two combined define a percentage range.
+    min_coverage: float = Field(examples=[50.0])
+    max_coverage: float = Field(examples=[75.0])
     enzymes: int # Amount of enzimes per group.
-    disease_percentage: float | None = Field(description="Percentage of enzymes linked to at least one disease") # None accounts for empty groups.
-    average_diseases: float | None = Field(description="Average diseases per enzyme") # None accounts for empty groups.
+    disease_percentage: float | None = Field(examples=[37.5],
+        description="Percentage of enzymes linked to at least one disease") # None accounts for empty groups.
+    average_diseases: float | None = Field(examples=[3.6],
+        description="Average diseases per enzyme") # None accounts for empty groups.
 
 # Main class for the backup analysis containing all groups, the amount of values without protein data and the source status.
 class BackupAnalysis(BaseModel):
@@ -228,7 +234,7 @@ class BackupAnalysis(BaseModel):
 # Main class for the research timeline analysis, with the element's name, the source status and the paper data.
 class PaperEvolution(BaseModel):
     """Papers per year about a pathway, a reaction or a protein."""
-    name: str
+    name: str = Field(examples=["Glycolysis"])
     items: list[PaperCount] = Field(description="Years with papers and the amount for each one, in order")
     sources: dict[str, SourceHealth] = Field(description="State and age of the data used") # Information about the source this was extracted from (release, last changed and last run status are the ones we want), we reuse an existing class instead of making a new one.
 
@@ -236,9 +242,9 @@ class PaperEvolution(BaseModel):
 class BackupGene(BaseModel):
     """A protein linked to diseases with the gene most similar to its own."""
     protein_id: MoleculeId
-    name: str
+    name: str = Field(examples=["HK1"])
     gene_id: GeneId
-    disease_count: int
+    disease_count: int = Field(examples=[4])
     most_similar: Paralogue | None = Field(description="The most similar related gene, null if it has none")
     possible_backup: bool = Field(description="True if it's similar enough (based on a threshold).")
 
@@ -246,9 +252,10 @@ class BackupGene(BaseModel):
 class ConnectionStep(BaseModel):
     """An element of the connection path between the two elements provided."""
     kind: EntityKind # Type of node (pathway, reaction, ...).
-    entity_id: str
-    name: str
-    relation: str | None = Field(description="How the previous entity is related to this one (null for the first one)")
+    entity_id: str = Field(examples=["R-HSA-70171"])
+    name: str = Field(examples=["Glycolysis"])
+    relation: str | None = Field(examples=["is part of"],
+        description="How the previous entity is related to this one (null for the first one)")
 
 # Main class for the connection finder analysis, representing the whole found path.
 class Connection(BaseModel):

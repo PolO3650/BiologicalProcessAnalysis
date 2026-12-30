@@ -39,13 +39,13 @@ async def lifespan(app: FastAPI):
     await db.genes.create_index("chromosome")
     await db.etl_runs.create_index("run_id", unique=True)
     await db.etl_runs.create_index([("source", 1), ("started_at", -1)])
-    await db.analyses.create_index([("kind", 1), ("params", 1)], unique=True) # Each analysis with the same parameters is stored only once, so params is their id, but we also check for kind as well, and they are dependant (each analysis' type param elements are different), so we pick a compoosite index.
+    await db.analyses.create_index([("kind", 1), ("params", 1)], unique=True) # Each analysis with the same parameters is stored only once, so params is their id, but we also check for kind as well, and they are dependent (each analysis' type param elements are different), so we pick a compoosite index.
 
      # User and token indexes: MongoDB deletes the tokens by itself when they expire (expireAfterSeconds).
     await db.users.create_index("username", unique=True)
     await db.refresh_tokens.create_index("jti", unique=True)
     await db.refresh_tokens.create_index("expires_at", expireAfterSeconds=0)
-    await db.usage.create_index("time", expireAfterSeconds=30 * 24 * 3600) # Used to delete loggin lines after a month.
+    await db.usage.create_index("time", expireAfterSeconds=30 * 24 * 3600) # Used to delete logging lines after a month.
     
     # First administrator: without it nobody could give the admin role to anyone.
     if settings.admin_username and settings.admin_password:

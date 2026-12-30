@@ -13,7 +13,7 @@ async def invalid_request(request: Request, error: RequestValidationError) -> JS
     # Iterates through all the errors' messages, extracts both the reason and the related fields (-1 extracts the correct field) and builds the error message with them.
     for problem in error.errors():
         texts.append(f"{problem["loc"][-1]}: {problem['msg']}")
-    return JSONResponse({"detail": "; ".join(texts)}, status_code=422) # ; is used to separate the erors.
+    return JSONResponse({"detail": "; ".join(texts)}, status_code=422) # ; is used to separate the errors.
 
 # Handles database errors, logs what happened in detail and notifies the users through a simple message.
 async def database_down_error(request: Request, error: PyMongoError) -> JSONResponse:

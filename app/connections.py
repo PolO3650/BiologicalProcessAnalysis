@@ -25,7 +25,7 @@ class Graph:
             for mol_id in reaction_molecules(reaction):
                 self.molecule_reactions.setdefault(mol_id, []).append(reaction.st_id)
 
-    # Method that allows in checks for isntances of this class (value in graph), used in the analytics endpoint code.
+    # Method that allows in checks for instances of this class (value in graph), used in the analytics endpoint code.
     def __contains__(self, entity_id: str) -> bool:
         return any(entity_id in group for group in (self.pathways, self.reactions, self.molecules, self.genes))
 
