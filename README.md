@@ -340,4 +340,44 @@ LOADTEST_PASSWORD=loadtest-pass NO_CACHE=1 locust -H http://localhost:8000 --hea
 
 They simulate a user log in different places 10 or 50 times (same user), fetching pathway data and occasionally running the connection analysis, with and without caching, storing the results in html files to compare them afterwards.
 
-For Docker, use the same commands, but add ```docker compose exec -e``` before each one (with -e to to pass the environment variable correctly), api before locust, and remove the html part at the end to see the results in the terminal.
+For Docker, use the same commands, but add ```docker compose exec``` before each one (with -e behimd every environment variable to pass it correctly), api before locust, and remove the html part at the end to see the results in the terminal.
+
+# Logging and error format examples
+
+Logging examples:
+```json
+{"timestamp":"2026-12-24T19:08:19.542+00:00",
+"level":"INFO",
+"service":"bioprocesses",
+"logger":"bioprocesses.access",
+"message":"request completed",
+"request_id":"1eecd74404df4631943a9241e17f0c78", "correlation_id":"1eecd74404df4631943a9241e17f0c78",
+"method":"GET",
+"route":"/analytics/hubs",
+"status":200,
+"duration_ms":258.75,
+"username":"test_again"}
+```
+
+```json
+{"timestamp":"2026-12-24T19:07:06.023+00:00",
+"level":"INFO",
+"service":"bioprocesses",
+"logger": "bioprocesses.etl",
+"message": "ETL run 9658ad00800c4ba2af30b669a4dd1927 finished: skipped, {'items': 0, 'fetched': 0, 'inserted': 0, 'updated': 0, 'missing': 0}, 0 errors (reactome)",
+"request_id": "-",
+"correlation_id": "-"}
+```
+
+Error examples:
+```json
+{"detail":"Incorrect username or password"}
+```
+
+```json
+{"detail":"Pathway 'R-HSA-1' not found"}
+```
+
+```json
+{"detail":"limit: Input should be less than or equal to 100"}
+```
